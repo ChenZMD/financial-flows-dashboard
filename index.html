@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>全球金融资金流动 · 可视化门户</title>
+<style>
+  :root{
+    --bg0:#0a1228; --bg1:#0d1830; --bg2:#101d3a;
+    --panel:rgba(18,30,58,.62); --line:rgba(120,160,220,.18);
+    --txt:#e7eefc; --txt2:#9fb2d6; --txt3:#6f83a8;
+    --cyan:#39d0d8; --gold:#f4c66a; --blue:#5b8def;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+    color:var(--txt);min-height:100vh;
+    background:
+      radial-gradient(1100px 600px at 80% -10%, rgba(60,110,200,.18), transparent 60%),
+      radial-gradient(800px 500px at 12% 12%, rgba(80,60,180,.12), transparent 55%),
+      linear-gradient(160deg,var(--bg0),var(--bg1) 45%,var(--bg2));
+    background-attachment:fixed;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  .hero{text-align:center;padding:72px 24px 28px;max-width:880px}
+  .hero .tag{display:inline-block;font-size:12px;color:var(--cyan);border:1px solid rgba(57,208,216,.35);
+    background:rgba(57,208,216,.08);padding:5px 12px;border-radius:999px;margin-bottom:18px}
+  .hero h1{font-size:40px;font-weight:800;letter-spacing:1px;
+    background:linear-gradient(90deg,#fff,#bcd2ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p{color:var(--txt2);font-size:15px;line-height:1.7;margin-top:14px}
+  .cards{display:grid;grid-template-columns:repeat(2,minmax(280px,1fr));gap:20px;padding:18px 24px 40px;width:100%;max-width:920px}
+  @media(max-width:680px){.cards{grid-template-columns:1fr}}
+  .card{display:block;text-decoration:none;color:inherit;background:var(--panel);border:1px solid var(--line);
+    border-radius:16px;padding:24px;backdrop-filter:blur(8px);transition:transform .18s,border-color .18s,box-shadow .18s}
+  .card:hover{transform:translateY(-4px);border-color:var(--cyan);box-shadow:0 14px 40px rgba(0,0,0,.35)}
+  .card .ico{font-size:30px}
+  .card h2{font-size:20px;margin:12px 0 8px}
+  .card p{font-size:13px;color:var(--txt2);line-height:1.7}
+  .card .meta{margin-top:14px;font-size:12px;color:var(--txt3);display:flex;gap:10px;flex-wrap:wrap}
+  .card .meta span{background:rgba(120,160,220,.1);padding:3px 9px;border-radius:999px}
+  footer{margin-top:auto;padding:26px 24px 40px;color:var(--txt3);font-size:12.5px;text-align:center;line-height:1.9;max-width:820px}
+  footer b{color:var(--txt2)}
+</style>
+</head>
+<body>
+  <div class="hero">
+    <div class="tag">实时权威数据 · ECB / World Bank / BIS / IMF / SWIFT</div>
+    <h1>全球金融资金流动可视化门户</h1>
+    <p>基于欧洲央行、世界银行、国际清算银行、国际货币基金组织与 SWIFT 的权威公开数据，
+       呈现跨境资金流动的实时态势与结构性趋势。点击下方看板开始探索。</p>
+  </div>
+
+  <div class="cards">
+    <a class="card" href="global-financial-flows.html">
+      <div class="ico">📊</div>
+      <h2>全景分析仪表盘</h2>
+      <p>宏观总览、资金流向地理图、汇率趋势、跨境桑基图与反差洞察。汇率与跨境资本数据为实时/近实时接口获取，自动刷新。</p>
+      <div class="meta"><span>ECharts</span><span>实时 ECB 汇率</span><span>World Bank 宏观</span></div>
+    </a>
+    <a class="card" href="interactive-world-map.html">
+      <div class="ico">🌐</div>
+      <h2>可交互世界地图</h2>
+      <p>悬停高亮、点击查看国家详情（World Bank 实时跨境资本指标）。支持缩放、拖拽与移动端响应式。</p>
+      <div class="meta"><span>GeoJSON</span><span>悬停 / 点击</span><span>响应式</span></div>
+    </a>
+  </div>
+
+  <footer>
+    数据来源：<b>欧洲央行 Frankfurter（ECB 参考汇率）</b> · <b>世界银行 World Bank Open Data</b> ·
+    <b>国际清算银行 BIS / CPMI</b> · <b>国际货币基金组织 IMF COFER</b> · <b>SWIFT RMB Tracker</b>。<br>
+    本页为静态门户，所有看板数据在浏览器端实时获取并标注来源与更新频率。
+  </footer>
+</body>
+</html>
