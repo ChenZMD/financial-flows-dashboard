@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>中国区域金融地图 · 行政下钻与数据透视</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+<style>
+  :root{
+    --bg0:#0a1124; --bg1:#0e1830; --bg2:#13203c;
+    --panel:rgba(20,32,58,.72); --panel2:rgba(15,24,46,.85);
+    --line:rgba(120,160,220,.18); --line2:rgba(120,160,220,.30);
+    --txt:#e8eefc; --txt2:#aebfe0; --txt3:#7e90b6;
+    --accent:#39d0d8; --gold:#f4c66a; --blue:#5b8def;
+    --red:#ef6f6f; --green:#46d39a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    color:var(--txt);
+    background:
+      radial-gradient(1200px 700px at 80% -10%, rgba(57,208,216,.10), transparent 60%),
+      radial-gradient(900px 600px at -5% 110%, rgba(91,141,239,.10), transparent 55%),
+      linear-gradient(160deg, var(--bg0), var(--bg1) 45%, var(--bg2));
+    background-attachment:fixed;
+    min-height:100vh; -webkit-font-smoothing:antialiased;
+  }
+  header.top{
+    padding:20px 26px 10px; display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 22px;
+  }
+  .title h1{margin:0;font-size:22px;letter-spacing:.5px;font-weight:700}
+  .title .sub{margin-top:4px;color:var(--txt3);font-size:12.5px}
+  .kpis{display:flex;gap:12px;flex-wrap:wrap;margin-left:auto}
+  .kpi{
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:10px 16px;min-width:124px;backdrop-filter:blur(8px);
+  }
+  .kpi .v{font-size:19px;font-weight:700;color:var(--accent)}
+  .kpi .v small{font-size:11px;color:var(--txt3);font-weight:500;margin-left:3px}
+  .kpi .l{font-size:11.5px;color:var(--txt3);margin-top:2px}
+  .kpi.gold .v{color:var(--gold)}
+
+  .wrap{
+    display:grid;grid-template-columns:1fr 372px;gap:16px;
+    padding:6px 22px 26px;align-items:start;
+  }
+  @media (max-width:980px){ .wrap{grid-template-columns:1fr} }
+
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:18px;
+    backdrop-filter:blur(10px);overflow:hidden;
+  }
+  .mapcard{position:relative;min-height:620px}
+  .maphead{
+    display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;
+    padding:14px 16px;border-bottom:1px solid var(--line);
+  }
+  .maphead .htitle{font-size:15px;font-weight:700}
+  .maphead .crumb{font-size:12.5px;color:var(--txt3)}
+  .maphead .crumb b{color:var(--accent);font-weight:600}
+  .seg{display:inline-flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .seg button{
+    background:transparent;border:0;color:var(--txt2);padding:7px 13px;font-size:12.5px;cursor:pointer;transition:.15s;
+  }
+  .seg button.on{background:linear-gradient(180deg,rgba(57,208,216,.22),rgba(57,208,216,.08));color:#fff}
+  .seg button:hover{color:#fff}
+  .spacer{flex:1}
+  .search{position:relative}
+  .search input{
+    width:190px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+    color:var(--txt);padding:8px 12px 8px 32px;font-size:13px;outline:none;
+  }
+  .search input:focus{border-color:var(--accent)}
+  .search svg{position:absolute;left:9px;top:8px;opacity:.55}
+  .suggest{
+    position:absolute;top:42px;left:0;right:0;background:var(--panel2);border:1px solid var(--line2);
+    border-radius:10px;overflow:hidden;z-index:30;box-shadow:0 14px 36px rgba(0,0,0,.45);max-height:260px;overflow-y:auto;
+  }
+  .suggest div{padding:9px 12px;font-size:13px;cursor:pointer;border-bottom:1px solid var(--line)}
+  .suggest div:hover,.suggest div.active{background:rgba(57,208,216,.16);color:#fff}
+  .suggest .dim{color:var(--txt3);font-size:11px;float:right}
+
+  #map{height:560px;width:100%}
+  .maphint{position:absolute;left:16px;bottom:12px;font-size:11.5px;color:var(--txt3);
+    background:rgba(10,17,36,.6);border:1px solid var(--line);border-radius:8px;padding:6px 10px;pointer-events:none}
+
+  /* right panel */
+  .side{display:flex;flex-direction:column;gap:16px}
+  .side .card{padding:16px}
+  .side h3{margin:0 0 4px;font-size:15px}
+  .ph{font-size:12px;color:var(--txt3);margin-bottom:10px}
+  .rank-title{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--txt2);margin:6px 0 8px}
+  .rank-title .dim{color:var(--txt3)}
+  .rank{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;transition:.12s;border:1px solid transparent}
+  .rank:hover{background:rgba(57,208,216,.10)}
+  .rank.active{border-color:var(--accent);background:rgba(57,208,216,.14)}
+  .rank .idx{width:22px;height:22px;flex:0 0 22px;border-radius:6px;display:grid;place-items:center;font-size:12px;font-weight:700;background:var(--panel2);color:var(--txt2)}
+  .rank.top1 .idx{background:linear-gradient(180deg,#f4c66a,#e0a93c);color:#1a1408}
+  .rank.top2 .idx{background:linear-gradient(180deg,#cfd8ea,#9fb0cf);color:#10182c}
+  .rank.top3 .idx{background:linear-gradient(180deg,#e0a06a,#c98644);color:#1a1208}
+  .rank .nm{flex:1;font-size:13.5px}
+  .rank .vl{font-size:13px;font-weight:700;color:var(--accent)}
+  .rank .vl small{color:var(--txt3);font-weight:500;font-size:10.5px;margin-left:2px}
+
+  .detail .row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px}
+  .detail .row:last-child{border-bottom:0}
+  .detail .row span:first-child{color:var(--txt3)}
+  .detail .row span:last-child{font-weight:700}
+  .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(57,208,216,.15);color:var(--accent);margin:2px 4px 2px 0}
+  .tag.g{background:rgba(244,198,106,.16);color:var(--gold)}
+  .note{font-size:11px;color:var(--txt3);margin-top:10px;line-height:1.6}
+  .backbtn{margin-left:auto;background:var(--panel2);border:1px solid var(--line2);color:var(--txt2);border-radius:9px;padding:6px 12px;font-size:12px;cursor:pointer}
+  .backbtn:hover{color:#fff;border-color:var(--accent)}
+  .src{font-size:11px;color:var(--txt3);margin-top:14px;line-height:1.65;border-top:1px solid var(--line);padding-top:10px}
+  .placeholder{color:var(--txt3);font-size:13px;line-height:1.7}
+  .loader{color:var(--txt3);font-size:12.5px;padding:8px 2px}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>中国区域金融地图</h1>
+    <div class="sub">行政下钻（省 / 市）+ 区域金融数据透视 · 数据来源见底部说明</div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="v" id="kpiGdp">—</div><div class="l">全国 GDP 总量（2023）</div></div>
+    <div class="kpi gold"><div class="v" id="kpiDep">—</div><div class="l">本外币存款余额（2023）</div></div>
+    <div class="kpi"><div class="v" id="kpiCen">沪·京·港</div><div class="l">三大国际金融中心</div></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <!-- 地图 -->
+  <section class="card mapcard">
+    <div class="maphead">
+      <div class="htitle">资金与区域经济地图</div>
+      <div class="crumb" id="crumb">当前层级：<b>全国</b></div>
+      <button class="backbtn" id="backBtn" style="display:none">← 返回全国</button>
+      <div class="spacer"></div>
+      <div class="seg" id="metricSeg">
+        <button data-m="gdp" class="on">GDP 总量</button>
+        <button data-m="deposit">存款余额</button>
+        <button data-m="fin">金融中心指数</button>
+      </div>
+      <div class="search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9fb2d6" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
+        <input id="searchInput" placeholder="搜索省 / 市，如 上海、广东" autocomplete="off"/>
+        <div class="suggest" id="suggest" style="display:none"></div>
+      </div>
+    </div>
+    <div id="map"></div>
+    <div class="maphint">单击：查看地区金融数据　·　双击省份：下钻到市 / 区　·　滚轮缩放 / 拖拽平移</div>
+  </section>
+
+  <!-- 右侧 -->
+  <aside class="side">
+    <div class="card detail">
+      <h3 id="sideTitle">全国概览</h3>
+      <div class="ph" id="sidePh">点击地图省份或下方排名榜查看区域金融画像</div>
+      <div id="sideBody"></div>
+    </div>
+    <div class="card">
+      <div class="rank-title"><span id="rankTitleTxt">💡 排名榜 · Top 12</span><span class="dim" id="rankMetricTxt">GDP 总量</span></div>
+      <div id="rankList"></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+/* ============ 数据源说明 ============
+   地图边界：阿里云 DataV GeoAtlas（免费公开，省→市真实行政边界）
+   经济数据：国家统计局 / 各省统计局 2023 年公开统计（亿元·万亿元），
+            金融中心指数综合自 GFCI / CDI 公开排名的示意折算。
+   均为「公开统计估算·非实时」，仅供可视化参考。 */
+const GEO = "https://geo.datav.aliyun.com/areas_v3/bound/";
+
+/* 省级金融数据（带「全国」口径的为公开统计近似）。key = GeoJSON 省份全称 */
+const DATA = {
+  "北京市":      {short:"北京", gdp:4.38, deposit:24.3, loan:11.1, listed:460, fin:95, hub:"国家金融管理中心 · 央行与监管机构总部聚集"},
+  "上海市":      {short:"上海", gdp:4.72, deposit:20.4, loan:11.2, listed:440, fin:100, hub:"国际金融中心 · 股票/外汇/期货多市场枢纽"},
+  "广东省":      {short:"广东", gdp:13.57, deposit:35.1, loan:27.2, listed:870, fin:0, hub:"经济总量全国第一 · 粤港澳大湾区核心"},
+  "深圳市":      {short:"深圳", gdp:3.46, deposit:13.3, loan:9.2, listed:420, fin:88, hub:"科创金融中心 · 深交所所在地"},
+  "江苏省":      {short:"江苏", gdp:12.82, deposit:24.8, loan:22.5, listed:680, fin:0, hub:"制造业与实体经济融资大省"},
+  "浙江省":      {short:"浙江", gdp:8.26, deposit:22.0, loan:21.0, listed:700, fin:75, hub:"民营与数字金融活跃 · 杭州金融科技"},
+  "山东省":      {short:"山东", gdp:9.21, deposit:15.4, loan:13.6, listed:300, fin:0, hub:"北方经济与工业融资重镇"},
+  "四川省":      {short:"四川", gdp:6.01, deposit:12.3, loan:11.0, listed:170, fin:70, hub:"西部金融中心（成都）"},
+  "湖北省":      {short:"湖北", gdp:5.58, deposit:8.7, loan:8.0, listed:140, fin:64, hub:"中部崛起金融支点（武汉）"},
+  "福建省":      {short:"福建", gdp:5.44, deposit:8.2, loan:8.1, listed:170, fin:57, hub:"海峡西岸金融 · 民营外贸活跃"},
+  "湖南省":      {short:"湖南", gdp:5.00, deposit:7.8, loan:7.0, listed:140, fin:0, hub:"中部制造与消费金融"},
+  "河南省":      {short:"河南", gdp:5.91, deposit:10.1, loan:8.9, listed:110, fin:0, hub:"中原经济与农业融资大省"},
+  "安徽省":      {short:"安徽", gdp:4.71, deposit:8.6, loan:7.6, listed:170, fin:0, hub:"长三角产业转移承接 · 科创金融"},
+  "河北省":      {short:"河北", gdp:4.39, deposit:10.8, loan:8.4, listed:80, fin:0, hub:"京津冀协同 · 雄安新區"},
+  "陕西省":      {short:"陕西", gdp:3.38, deposit:6.6, loan:5.5, listed:80, fin:58, hub:"西部陆港金融（西安）"},
+  "重庆市":      {short:"重庆", gdp:3.01, deposit:5.4, loan:5.6, listed:80, fin:65, hub:"西部金融中心 · 内陆开放高地"},
+  "辽宁省":      {short:"辽宁", gdp:3.00, deposit:7.6, loan:5.5, listed:80, fin:56, hub:"东北老工业基地金融（沈阳/大连）"},
+  "江西省":      {short:"江西", gdp:3.22, deposit:5.8, loan:6.0, listed:90, fin:0, hub:"中部产业承接"},
+  "云南省":      {short:"云南", gdp:3.00, deposit:4.2, loan:4.4, listed:50, fin:0, hub:"面向南亚东南亚金融门户"},
+  "广西壮族自治区":{short:"广西", gdp:2.72, deposit:4.4, loan:4.6, listed:50, fin:0, hub:"东盟金融开放门户（南宁）"},
+  "山西省":      {short:"山西", gdp:2.57, deposit:5.8, loan:4.2, listed:60, fin:0, hub:"能源金融"},
+  "内蒙古自治区":{short:"内蒙古", gdp:2.46, deposit:3.6, loan:3.0, listed:30, fin:0, hub:"资源型经济"},
+  "贵州省":      {short:"贵州", gdp:2.09, deposit:3.6, loan:4.2, listed:40, fin:0, hub:"大数据金融"},
+  "新疆维吾尔自治区":{short:"新疆", gdp:1.91, deposit:3.0, loan:3.2, listed:60, fin:0, hub:"丝绸之路核心区金融"},
+  "天津市":      {short:"天津", gdp:1.67, deposit:4.3, loan:4.4, listed:70, fin:66, hub:"北方国际航运金融"},
+  "吉林省":      {short:"吉林", gdp:1.35, deposit:3.4, loan:2.8, listed:50, fin:0, hub:"东北振兴"},
+  "甘肃省":      {short:"甘肃", gdp:1.18, deposit:2.6, loan:2.7, listed:40, fin:0, hub:"西北枢纽"},
+  "海南省":      {short:"海南", gdp:0.76, deposit:1.4, loan:1.2, listed:30, fin:0, hub:"自贸港金融"},
+  "宁夏回族自治区":{short:"宁夏", gdp:0.53, deposit:1.0, loan:1.1, listed:20, fin:0, hub:"能源化工金融"},
+  "青海省":      {short:"青海", gdp:0.38, deposit:0.9, loan:0.8, listed:10, fin:0, hub:"生态金融"},
+  "西藏自治区":  {short:"西藏", gdp:0.24, deposit:0.6, loan:0.5, listed:20, fin:0, hub:"边陲小额金融"},
+  "黑龙江省":    {short:"黑龙江", gdp:1.59, deposit:3.9, loan:2.9, listed:40, fin:0, hub:"东北老工业基地"},
+  "香港特别行政区":{short:"香港", gdp:2.40, deposit:16.0, loan:12.5, listed:2600, fin:98, hub:"国际金融中心 · 离岸人民币枢纽"},
+  "澳门特别行政区":{short:"澳门", gdp:0.18, deposit:1.4, loan:1.2, listed:0, fin:0, hub:"中葡商贸与文旅金融"},
+  "台湾省":      {short:"台湾", gdp:7.00, deposit:9.0, loan:7.5, listed:0, fin:0, hub:" semiconductor & electronics finance"}
+};
+/* 注：台湾省标注为中国台湾，gdp 为公开估算（新台币折算）。 */
+
+const METRICS = {
+  gdp:   {label:"GDP 总量", unit:"万亿元", color:["#13325c","#1d5a8a","#2f8fbf","#5bc0e0"], fmt:v=>v.toFixed(2)},
+  deposit:{label:"存款余额", unit:"万亿元", color:["#13325c","#1d5a8a","#2f8fbf","#5bc0e0"], fmt:v=>v.toFixed(1)},
+  fin:   {label:"金融中心指数", unit:"", color:["#3a2a10","#7a5a1e","#c0902c","#f4c66a"], fmt:v=>v.toFixed(0)}
+};
+const NATIONAL = { gdp:126.06, deposit:289.0 }; // 2023 公开统计近似（万亿元）
+
+let chart, mapLoaded=false;
+let level="china";            // 'china' | 'province'
+let curProvince=null;         // 下钻省份全称
+let curProvinceAdcode=null;
+let adcodeMap={};             // name -> adcode
+let provinceFeatures=[];      // 全国省份 feature 名列表
+let currentMetric="gdp";
+let selectedName=null;
+
+/* ====================== 地图健壮性（防丢失 · MapKeeper）======================
+ * 与全球地图同源加固：① 容器隔离(#map) ② 状态持久化 ③ 自动重建 ④ 局部刷新隔离 ⑤ 卸载销毁。
+ * 中国地图用 map series，视图参数在 series[0].zoom / series[0].center。 */
+const MAP_STATE = { zoom:null, center:null, metric:null, level:"china", province:null, selected:null };
+try{ const s=JSON.parse(localStorage.getItem("china_map_state")||"{}"); if(s) Object.assign(MAP_STATE, s); }catch(e){}
+function persistMapState(){ try{ localStorage.setItem("china_map_state", JSON.stringify(MAP_STATE)); }catch(e){} }
+
+let pendingRestore=false, mapHost=null;
+function onRoam(){                                  // ② 捕获视图状态
+  if(!chart) return;
+  const s=chart.getOption().series && chart.getOption().series[0];
+  if(s){ MAP_STATE.zoom=s.zoom; MAP_STATE.center=s.center; persistMapState(); }
+}
+function ensureChart(){                             // ③ 自动重建
+  const el=document.getElementById("map");
+  if(!el) return null;
+  if(chart && !chart.isDisposed()) return chart;
+  const wantMap = level==="province" ? ("prov_"+curProvinceAdcode) : "china";
+  if(!echarts.getMap || !echarts.getMap(wantMap)) return null;  // 底图未注册则不盲目重建
+  console.warn("[MapKeeper] 中国地图实例丢失，自动重建…");
+  chart=echarts.init(el);
+  chart.on("click", p=>{ if(p.name) selectRegion(p.name); });
+  chart.on("dblclick", p=>{ if(level==="china" && p.name && adcodeMap[p.name]) drillProvince(p.name); });
+  chart.on("georoam", onRoam);
+  mapLoaded=true; pendingRestore=true;             // 重建后恢复视图
+  return chart;
+}
+function watchContainer(){                          // ①③ 容器隔离 + 自动重建
+  const el=document.getElementById("map");
+  if(!el) return; mapHost=el.parentNode; if(!mapHost) return;
+  const mo=new MutationObserver(()=>{
+    if(!document.getElementById("map") || !el.isConnected){
+      if(mapHost && !document.getElementById("map")){
+        const d=document.createElement("div"); d.id="map"; mapHost.insertBefore(d, mapHost.firstChild);
+      }
+      ensureChart(); renderMap();
+    }
+  });
+  mo.observe(mapHost,{childList:true});
+}
+function applyView(series){                         // ③ 重建后注入缓存的缩放/平移
+  if(pendingRestore && MAP_STATE.zoom){ series.zoom=MAP_STATE.zoom; series.center=MAP_STATE.center; pendingRestore=false; }
+  return series;
+}
+
+const $=s=>document.querySelector(s);
+const fmtB=v=> (v>=10000? (v/10000).toFixed(2)+" 万亿" : v.toFixed(0)+" 亿");
+
+/* ---------- 顶部 KPI ---------- */
+function renderKPI(){
+  $("#kpiGdp").innerHTML = NATIONAL.gdp.toFixed(2)+'<small>万亿</small>';
+  $("#kpiDep").innerHTML = NATIONAL.deposit.toFixed(0)+'<small>万亿</small>';
+}
+
+/* ---------- 渲染地图 ---------- */
+function renderMap(){
+  if(!mapLoaded) return;
+  ensureChart();                                   // ③ 实例丢失自动重建
+  if(!chart) return;
+  MAP_STATE.metric=currentMetric;                  // ② 同步指标状态
+  const m=METRICS[currentMetric];
+  if(level==="china"){
+    const data=provinceFeatures.map(name=>{
+      const d=DATA[name]; const v=d? d[currentMetric]:null;
+      return {name, value:(v==null? null : +v)};
+    });
+    const maxV = Math.max(...data.map(d=>d.value||0));
+    chart.setOption({
+      tooltip:{trigger:"item", formatter:p=>{
+        const d=DATA[p.name];
+        if(d==null) return `${p.name}<br/>暂无金融明细`;
+        const v=d[currentMetric];
+        return `<b>${d.short}</b><br/>${m.label}：${v==null?"—":(m.fmt(v)+(m.unit?(" "+m.unit):""))}<br/><span style="color:#9fb2d6">单击查看详情 · 双击下钻</span>`;
+      }},
+      visualMap:{
+        type:"continuous", min:0, max:maxV||1, left:16, bottom:54, calculable:true,
+        text:[m.label, ""], textStyle:{color:"#9fb2d6", fontSize:11},
+        inRange:{color:m.color}, seriesIndex:0
+      },
+      series:[applyView({
+        name:"prov", type:"map", map:"china", roam:true, scaleLimit:{min:1,max:8},
+        selectedMode:false,
+        itemStyle:{areaColor:"#15233f", borderColor:"rgba(120,160,220,.35)", borderWidth:.6},
+        emphasis:{itemStyle:{areaColor:"#1d3a63"}, label:{show:false}},
+        label:{show:false},
+        data
+      })]
+    }, true);
+  } else {
+    // 省下钻：显示市/区，颜色统一（暂无逐市金融数据）
+    chart.setOption({
+      tooltip:{trigger:"item", formatter:p=>`<b>${p.name}</b><br/>隶属：${DATA[curProvince].short}`},
+      visualMap:undefined,
+      series:[applyView({
+        name:"city", type:"map", map:"prov_"+curProvinceAdcode, roam:true, scaleLimit:{min:1,max:10},
+        selectedMode:false,
+        itemStyle:{areaColor:"#15233f", borderColor:"rgba(120,160,220,.35)", borderWidth:.6},
+        emphasis:{itemStyle:{areaColor:"#1d3a63"}, label:{show:true,color:"#cfe"}},
+        label:{show:false},
+        data:[]
+      })]
+    }, true);
+  }
+}
+
+/* ---------- 选择（单击）---------- */
+function selectRegion(name){
+  selectedName=name; MAP_STATE.selected=name; persistMapState();  // ② 持久化选中
+  if(level==="china") showProvince(name);
+  else showCity(name);
+}
+
+/* 省份详情 */
+function showProvince(name){
+  const d=DATA[name];
+  $("#sideTitle").textContent = d? d.short : name;
+  $("#sidePh").textContent = "区域金融画像 · 数据：2023 公开统计估算";
+  if(!d){
+    $("#sideBody").innerHTML = `<div class="placeholder">该地区暂未纳入金融明细数据集。<br>双击可继续下钻查看行政边界。</div>`;
+    return;
+  }
+  const tags=[];
+  if(d.fin>=90) tags.push('<span class="tag g">顶级国际金融中心</span>');
+  else if(d.fin>=70) tags.push('<span class="tag g">区域金融中心</span>');
+  if(name==="广东省"||name==="江苏省"||name==="山东省") tags.push('<span class="tag">经济大省</span>');
+  const rows=[
+    ["GDP 总量", d.gdp.toFixed(2)+" 万亿元"],
+    ["本外币存款余额", d.deposit.toFixed(1)+" 万亿元"],
+    ["本外币贷款余额", d.loan.toFixed(1)+" 万亿元"],
+    ["A股上市公司", d.listed>0? (d.listed+" 家") : "—"],
+    ["金融中心指数", d.fin>0? (d.fin+" / 100") : "—"]
+  ].map(r=>`<div class="row"><span>${r[0]}</span><span>${r[1]}</span></div>`).join("");
+  $("#sideBody").innerHTML = `
+    <div style="margin:2px 0 10px">${tags.join("")}</div>
+    ${rows}
+    <div class="note">📍 ${d.hub}</div>
+    <div class="note">提示：双击地图中「${d.short}」可下钻到市 / 区级行政边界。</div>`;
+}
+
+/* 市/区详情（下钻层） */
+function showCity(name){
+  const d=DATA[name];
+  $("#sideTitle").textContent = name;
+  $("#sidePh").textContent = "行政边界 · 隶属 "+DATA[curProvince].short;
+  if(d){ // 有专项目录数据的金融城市（如深圳市）
+    const rows=[
+      ["GDP 总量", d.gdp.toFixed(2)+" 万亿元"],
+      ["本外币存款余额", d.deposit.toFixed(1)+" 万亿元"],
+      ["本外币贷款余额", d.loan.toFixed(1)+" 万亿元"],
+      ["A股上市公司", d.listed>0? (d.listed+" 家") : "—"],
+      ["金融中心指数", d.fin>0? (d.fin+" / 100") : "—"]
+    ].map(r=>`<div class="row"><span>${r[0]}</span><span>${r[1]}</span></div>`).join("");
+    const tag = d.fin>=90? '<span class="tag g">顶级国际金融中心</span>' : (d.fin>=70?'<span class="tag g">区域金融中心</span>':'');
+    $("#sideBody").innerHTML = `<div style="margin:2px 0 10px">${tag}</div>${rows}
+      <div class="note">📍 ${d.hub}</div>
+      <div class="note">数据：2023 公开统计估算 · 隶属 ${DATA[curProvince].short}</div>`;
+  } else {
+    $("#sideBody").innerHTML = `<div class="placeholder">「${name}」为${DATA[curProvince].short}下辖行政单位。<br>逐市 / 区金融明细数据完善中，可参考省级画像。</div>
+      <div class="note">📍 所属省份：${DATA[curProvince].hub}</div>`;
+  }
+}
+
+/* 全国概览 + 排名榜 */
+function showOverview(){
+  selectedName=null;
+  $("#sideTitle").textContent="全国概览";
+  $("#sidePh").textContent="点击地图省份或下方排名榜查看区域金融画像";
+  const ranked=provinceFeatures
+    .filter(n=>DATA[n] && DATA[n][currentMetric]!=null)
+    .sort((a,b)=>DATA[b][currentMetric]-DATA[a][currentMetric]).slice(0,12);
+  const m=METRICS[currentMetric];
+  $("#sideBody").innerHTML=`
+    <div class="placeholder">地图按「<b style="color:var(--accent)">${m.label}</b>」分级着色。
+    悬停查看数值，单击省份查看金融画像，双击省份下钻到市 / 区。</div>
+    <div class="src">全国 GDP 约 ${NATIONAL.gdp} 万亿元、本外币存款约 ${NATIONAL.deposit} 万亿元（2023 公开统计近似）。
+    着色数值为省级公开统计估算，仅作可视化参考。</div>`;
+  $("#rankMetricTxt").textContent=m.label+(m.unit?(" ("+m.unit+")"):"");
+  $("#rankTitleTxt").textContent="💡 排名榜 · Top 12";
+  renderRank(ranked);
+}
+
+function renderRank(list){
+  const m=METRICS[currentMetric];
+  $("#rankList").innerHTML = list.map((name,i)=>{
+    const d=DATA[name]; const v=d[currentMetric];
+    const cls=i<3?("top"+(i+1)):"";
+    return `<div class="rank ${cls}" data-name="${name}">
+      <div class="idx">${i+1}</div>
+      <div class="nm">${d.short}</div>
+      <div class="vl">${v==null?"—":m.fmt(v)}<small>${m.unit||""}</small></div>
+    </div>`;
+  }).join("");
+  bindRank();
+}
+
+function bindRank(){
+  document.querySelectorAll('#rankList .rank').forEach(row=>{
+    const name=row.dataset.name;
+    row.addEventListener('click',()=>{ if(level==="province") return; selectRegion(name); });
+    row.addEventListener('mouseenter',()=>{ if(mapLoaded && level==="china") chart.dispatchAction({type:'highlight', seriesIndex:0, name}); });
+    row.addEventListener('mouseleave',()=>{ if(mapLoaded && level==="china") chart.dispatchAction({type:'downplay', seriesIndex:0, name}); });
+  });
+}
+
+/* ---------- 下钻 ---------- */
+function drillProvince(name){
+  const adcode=adcodeMap[name];
+  if(!adcode) return;
+  MAP_STATE.level="province"; MAP_STATE.province=name; persistMapState();  // ② 持久化下钻层级
+  $("#crumb").innerHTML="当前层级：<b>全国</b> / <b>"+DATA[name].short+"</b>";
+  $("#backBtn").style.display="inline-block";
+  $("#suggest").style.display="none";
+  $("#searchInput").value="";
+  $("#sideTitle").textContent="正在加载 "+DATA[name].short+" 行政边界…";
+  $("#sidePh").textContent="";
+  $("#sideBody").innerHTML='<div class="loader">⏳ 加载市 / 区级边界数据…</div>';
+  fetch(GEO+adcode+"_full.json").then(r=>r.json()).then(geo=>{
+    echarts.registerMap("prov_"+adcode, geo);
+    level="province"; curProvince=name; curProvinceAdcode=adcode;
+    renderMap();
+    showProvince(name);
+  }).catch(()=>{
+    $("#sideBody").innerHTML='<div class="placeholder">该省边界数据加载失败（需联网获取 DataV 资源）。可返回全国重试。</div>';
+  });
+}
+
+function backToChina(){
+  level="china"; curProvince=null; curProvinceAdcode=null;
+  MAP_STATE.level="china"; MAP_STATE.province=null; persistMapState();  // ② 同步
+  $("#crumb").innerHTML="当前层级：<b>全国</b>";
+  $("#backBtn").style.display="none";
+  renderMap();
+  showOverview();
+}
+
+/* ---------- 搜索 ---------- */
+function buildSearchIndex(){
+  let idx=[];
+  if(level==="china"){
+    idx = provinceFeatures.map(n=>({name:n, short:DATA[n]?DATA[n].short:n}));
+  } else {
+    // 下钻层：列出该市下各区（从已注册地图取）
+    const mp=echarts.getMap("prov_"+curProvinceAdcode);
+    if(mp && mp.geoJSON && mp.geoJSON.features){
+      idx = mp.geoJSON.features.map(f=>({name:f.properties.name, short:f.properties.name}));
+    }
+  }
+  return idx;
+}
+let searchTimer=null;
+function onSearch(q){
+  const box=$("#suggest");
+  q=q.trim();
+  if(!q){ box.style.display="none"; return; }
+  const idx=buildSearchIndex();
+  const hits=idx.filter(x=> x.name.includes(q)||x.short.includes(q)).slice(0,8);
+  if(!hits.length){ box.style.display="none"; return; }
+  box.innerHTML=hits.map(h=>`<div data-name="${h.name}">${h.short}<span class="dim">${h.name}</span></div>`).join("");
+  box.style.display="block";
+  box.querySelectorAll('div').forEach(d=>{
+    d.addEventListener('click',()=>{
+      box.style.display="none"; $("#searchInput").value="";
+      if(level==="china") selectRegion(d.dataset.name);
+      else showCity(d.dataset.name);
+    });
+  });
+}
+
+/* ---------- 初始化 ---------- */
+function init(){
+  renderKPI();
+  chart=echarts.init($("#map"));
+  chart.showLoading({text:"加载中国行政边界…", color:"#39d0d8", textColor:"#aebfe0", maskColor:"rgba(10,17,36,.4)"});
+  watchContainer();                                // ①③ 容器隔离 + 自动重建监听
+  fetch(GEO+"100000_full.json")
+    .then(r=>r.json())
+    .then(geo=>{
+      echarts.registerMap("china", geo);
+      geo.features.forEach(f=>{ adcodeMap[f.properties.name]=f.properties.adcode; });
+      provinceFeatures=geo.features.map(f=>f.properties.name);
+      mapLoaded=true; chart.hideLoading();
+      chart.on("click", p=>{ if(p.name) selectRegion(p.name); });
+      chart.on("dblclick", p=>{ if(level==="china" && p.name && adcodeMap[p.name]) drillProvince(p.name); });
+      chart.on("georoam", onRoam);                 // ② 捕获视图状态
+      renderMap();
+      showOverview();
+    })
+    .catch(e=>{
+      chart.hideLoading();
+      // ⑧ 降级提示：保留 #map 容器（禁止 wipe），用独立遮罩提示
+      const note=document.createElement("div");
+      note.style.cssText="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#9fb2d6;padding:50px;pointer-events:none";
+      note.innerHTML='中国行政边界加载失败（需联网获取 DataV 资源）。<br>其余功能不可用，请检查网络后刷新。';
+      const host=document.querySelector(".mapwrap .panel")||$("#map").parentNode;
+      if(host) host.appendChild(note);
+    });
+  // ⑤ 卸载销毁兜底 + ④ 安全 resize
+  window.addEventListener("resize",()=>{ if(chart && !chart.isDisposed()) chart.resize(); });
+  window.addEventListener("beforeunload",()=>{ if(chart && !chart.isDisposed()) chart.dispose(); });
+
+  // 指标分段
+  document.querySelectorAll('#metricSeg button').forEach(b=>{
+    b.addEventListener('click',()=>{
+      document.querySelectorAll('#metricSeg button').forEach(x=>x.classList.remove('on'));
+      b.classList.add('on');
+      currentMetric=b.dataset.m; MAP_STATE.metric=currentMetric; persistMapState();  // ② 持久化指标
+      renderMap();
+      if(selectedName){ level==="china"? showProvince(selectedName): showCity(selectedName); }
+      else showOverview();
+    });
+  });
+  // 搜索
+  $("#searchInput").addEventListener('input',e=>{ clearTimeout(searchTimer); searchTimer=setTimeout(()=>onSearch(e.target.value),160); });
+  document.addEventListener('click',e=>{ if(!e.target.closest('.search')) $("#suggest").style.display="none"; });
+  // 返回
+  $("#backBtn").addEventListener('click',backToChina);
+}
+
+init();
+</script>
+<footer class="src" style="margin:0 22px 30px;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px)">
+  <b style="color:var(--txt2)">数据来源与更新说明</b><br>
+  · <b>行政边界</b>：阿里云 DataV GeoAtlas（geo.datav.aliyun.com），免费公开，支持省→市真实行政边界下钻；更新随官方维护。<br>
+  · <b>经济与金融指标</b>：国家统计局、各省（市）统计局 2023 年公开统计公报（GDP、存贷款余额、A股上市公司数量等）；金融中心指数为综合 GFCI / CDI 公开排名的示意折算。<br>
+  · <b>性质</b>：以上均为<b>公开统计估算、非实时</b>数据，仅用于可视化演示与区域对比，不作为投资或决策依据。<br>
+  · 本页所有指标口径、单位与来源均已在交互面板中标注；台湾省标注为<b>中国台湾</b>。
+</footer>
+</body>
+</html>
