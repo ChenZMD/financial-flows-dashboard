@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>可交互世界地图 · 全球资金流动</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+<style>
+  :root{
+    --bg-1:#0a1330; --bg-2:#0d1b38; --bg-3:#141d33;
+    --panel:rgba(16,26,50,0.72); --border:rgba(120,160,220,0.18); --border-strong:rgba(120,170,230,0.4);
+    --text:#e8eef7; --muted:#9fb0c8;
+    --accent:#4fd1e3; --hover:#4fd1e3; --selected:#ffd666; --base:#1f2a44; --base-border:#3a4a6a;
+    --good:#3fd29a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;}
+  body{
+    font-family:"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);
+    background:linear-gradient(160deg,var(--bg-1) 0%,var(--bg-2) 45%,var(--bg-3) 100%);
+    background-attachment:fixed; min-height:100vh; overflow-x:hidden;
+  }
+  header.top{
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+    padding:18px 28px;border-bottom:1px solid var(--border);
+    background:rgba(10,18,38,0.6);backdrop-filter:blur(10px);
+  }
+  .top h1{font-size:20px;font-weight:700;display:flex;align-items:center;gap:10px;}
+  .top h1 .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent);}
+  .top .hint{font-size:12px;color:var(--muted);}
+  main{display:flex;gap:0;align-items:stretch;min-height:calc(100vh - 64px);}
+  .map-wrap{flex:1;position:relative;min-height:70vh;}
+  #map{width:100%;height:100%;min-height:480px;}
+  .legend{
+    position:absolute;left:18px;bottom:18px;z-index:5;background:var(--panel);
+    border:1px solid var(--border);border-radius:12px;padding:12px 14px;font-size:12px;color:var(--muted);
+    backdrop-filter:blur(8px);line-height:1.9;
+  }
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:middle;}
+  .side{
+    width:360px;flex-shrink:0;border-left:1px solid var(--border);
+    background:rgba(10,18,38,0.45);padding:22px;overflow-y:auto;
+  }
+  .side h2{font-size:16px;margin-bottom:14px;color:#bfe6f5;}
+  .stat-row{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px dashed rgba(120,160,220,0.15);font-size:13px;}
+  .stat-row b{color:var(--text);font-size:15px;}
+  .side .placeholder{color:var(--muted);font-size:13px;line-height:1.8;margin-top:10px;}
+  .badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;background:rgba(79,209,227,0.15);color:var(--accent);border:1px solid rgba(79,209,227,0.3);margin-top:6px;}
+  .bar{height:8px;border-radius:5px;background:rgba(120,160,220,0.18);margin-top:8px;overflow:hidden;}
+  .bar > span{display:block;height:100%;background:linear-gradient(90deg,#4fd1e3,#5b9bff);}
+  .btn{margin-top:16px;width:100%;padding:10px;border:1px solid var(--border-strong);border-radius:10px;
+    background:rgba(79,209,227,0.12);color:var(--accent);font-size:13px;cursor:pointer;}
+  .btn:hover{background:rgba(79,209,227,0.22);}
+
+  /* 移动端底部抽屉 */
+  .drawer-mask{display:none;}
+  @media (max-width:860px){
+    main{flex-direction:column;}
+    .side{width:100%;border-left:none;border-top:1px solid var(--border);max-height:none;}
+    .map-wrap{min-height:58vh;}
+    .side{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:40;max-height:62vh;border-top:1px solid var(--border-strong);
+      border-radius:18px 18px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,0.5);transform:translateY(100%);transition:transform .28s ease;}
+    .side.open{transform:translateY(0);}
+    .drawer-mask{display:block;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:35;opacity:0;pointer-events:none;transition:opacity .28s;}
+    .drawer-mask.open{opacity:1;pointer-events:auto;}
+    .side .close{display:block;}
+  }
+  .side .close{display:none;position:absolute;top:14px;right:16px;background:none;border:none;color:var(--muted);font-size:22px;cursor:pointer;}
+  .errbox{display:flex;align-items:center;justify-content:center;height:100%;color:#ffb3b3;font-size:14px;text-align:center;padding:30px;}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1><span class="dot"></span> 可交互世界地图 · 全球资金流动</h1>
+  <div class="hint">悬停查看国家 · 点击查看详情（World Bank 实时数据）· 滚轮缩放 / 拖拽平移</div>
+</header>
+
+<main>
+  <div class="map-wrap">
+    <div id="map"></div>
+    <div class="legend">
+      <div><i style="background:var(--base)"></i>默认国家</div>
+      <div><i style="background:var(--hover)"></i>悬停高亮</div>
+      <div><i style="background:var(--selected)"></i>选中状态</div>
+    </div>
+  </div>
+
+  <div class="drawer-mask" id="mask" onclick="closeSide()"></div>
+  <aside class="side" id="side">
+    <button class="close" onclick="closeSide()">×</button>
+    <h2 id="sideTitle">国家 / 地区详情</h2>
+    <div id="sideBody">
+      <div class="placeholder">点击地图上任意国家 / 地区，这里将展示其详细信息（所属大洲、首都、跨境资金活跃度等示意指标）。</div>
+    </div>
+  </aside>
+</main>
+
+<footer style="padding:14px 28px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);line-height:1.7">
+  数据来源：World Bank Open Data（<a href="https://api.worldbank.org" style="color:var(--accent)">api.worldbank.org</a>）· 指标 FDI 净流入 (BX.KLT.DINV.CD.WD)、外债存量 (DT.DOD.DPPG.CD)，年度更新；
+  实时接口不可用时自动回退至 2022 年已公布近似值。地图底图：ECharts world GeoJSON。
+</footer>
+
+<script>
+/* ===== 国家中英文名与大洲/首都映射（覆盖主要国家） ===== */
+const WORLD_INFO = {
+  "China":{"cn":"中国","continent":"亚洲","capital":"北京"},
+  "United States":{"cn":"美国","continent":"北美洲","capital":"华盛顿"},
+  "Japan":{"cn":"日本","continent":"亚洲","capital":"东京"},
+  "Germany":{"cn":"德国","continent":"欧洲","capital":"柏林"},
+  "United Kingdom":{"cn":"英国","continent":"欧洲","capital":"伦敦"},
+  "France":{"cn":"法国","continent":"欧洲","capital":"巴黎"},
+  "India":{"cn":"印度","continent":"亚洲","capital":"新德里"},
+  "Russia":{"cn":"俄罗斯","continent":"欧洲/亚洲","capital":"莫斯科"},
+  "Canada":{"cn":"加拿大","continent":"北美洲","capital":"渥太华"},
+  "Brazil":{"cn":"巴西","continent":"南美洲","capital":"巴西利亚"},
+  "Australia":{"cn":"澳大利亚","continent":"大洋洲","capital":"堪培拉"},
+  "South Korea":{"cn":"韩国","continent":"亚洲","capital":"首尔"},
+  "North Korea":{"cn":"朝鲜","continent":"亚洲","capital":"平壤"},
+  "Taiwan":{"cn":"中国台湾","continent":"亚洲","capital":"台北"},
+  "Italy":{"cn":"意大利","continent":"欧洲","capital":"罗马"},
+  "Spain":{"cn":"西班牙","continent":"欧洲","capital":"马德里"},
+  "Netherlands":{"cn":"荷兰","continent":"欧洲","capital":"阿姆斯特丹"},
+  "Switzerland":{"cn":"瑞士","continent":"欧洲","capital":"伯尔尼"},
+  "Sweden":{"cn":"瑞典","continent":"欧洲","capital":"斯德哥尔摩"},
+  "Norway":{"cn":"挪威","continent":"欧洲","capital":"奥斯陆"},
+  "Belgium":{"cn":"比利时","continent":"欧洲","capital":"布鲁塞尔"},
+  "Austria":{"cn":"奥地利","continent":"欧洲","capital":"维也纳"},
+  "Poland":{"cn":"波兰","continent":"欧洲","capital":"华沙"},
+  "Portugal":{"cn":"葡萄牙","continent":"欧洲","capital":"里斯本"},
+  "Ireland":{"cn":"爱尔兰","continent":"欧洲","capital":"都柏林"},
+  "Denmark":{"cn":"丹麦","continent":"欧洲","capital":"哥本哈根"},
+  "Finland":{"cn":"芬兰","continent":"欧洲","capital":"赫尔辛基"},
+  "Greece":{"cn":"希腊","continent":"欧洲","capital":"雅典"},
+  "Turkey":{"cn":"土耳其","continent":"亚洲/欧洲","capital":"安卡拉"},
+  "Ukraine":{"cn":"乌克兰","continent":"欧洲","capital":"基辅"},
+  "Mexico":{"cn":"墨西哥","continent":"北美洲","capital":"墨西哥城"},
+  "Argentina":{"cn":"阿根廷","continent":"南美洲","capital":"布宜诺斯艾利斯"},
+  "Chile":{"cn":"智利","continent":"南美洲","capital":"圣地亚哥"},
+  "Colombia":{"cn":"哥伦比亚","continent":"南美洲","capital":"波哥大"},
+  "Peru":{"cn":"秘鲁","continent":"南美洲","capital":"利马"},
+  "Venezuela":{"cn":"委内瑞拉","continent":"南美洲","capital":"加拉加斯"},
+  "South Africa":{"cn":"南非","continent":"非洲","capital":"比勒陀利亚"},
+  "Egypt":{"cn":"埃及","continent":"非洲","capital":"开罗"},
+  "Nigeria":{"cn":"尼日利亚","continent":"非洲","capital":"阿布贾"},
+  "Kenya":{"cn":"肯尼亚","continent":"非洲","capital":"内罗毕"},
+  "Saudi Arabia":{"cn":"沙特阿拉伯","continent":"亚洲","capital":"利雅得"},
+  "United Arab Emirates":{"cn":"阿拉伯联合酋长国","continent":"亚洲","capital":"阿布扎比"},
+  "Iran":{"cn":"伊朗","continent":"亚洲","capital":"德黑兰"},
+  "Iraq":{"cn":"伊拉克","continent":"亚洲","capital":"巴格达"},
+  "Israel":{"cn":"以色列","continent":"亚洲","capital":"耶路撒冷"},
+  "Indonesia":{"cn":"印度尼西亚","continent":"亚洲","capital":"雅加达"},
+  "Thailand":{"cn":"泰国","continent":"亚洲","capital":"曼谷"},
+  "Vietnam":{"cn":"越南","continent":"亚洲","capital":"河内"},
+  "Singapore":{"cn":"新加坡","continent":"亚洲","capital":"新加坡"},
+  "Malaysia":{"cn":"马来西亚","continent":"亚洲","capital":"吉隆坡"},
+  "Philippines":{"cn":"菲律宾","continent":"亚洲","capital":"马尼拉"},
+  "Pakistan":{"cn":"巴基斯坦","continent":"亚洲","capital":"伊斯兰堡"},
+  "Kazakhstan":{"cn":"哈萨克斯坦","continent":"亚洲","capital":"阿斯塔纳"},
+  "New Zealand":{"cn":"新西兰","continent":"大洋洲","capital":"惠灵顿"}
+};
+function infoOf(en){
+  return WORLD_INFO[en] || { cn:en, continent:"—", capital:"—" };
+}
+/* 国家英文名 → World Bank ISO3 代码 */
+const WB_ISO = {
+  "China":"CHN","United States":"USA","Japan":"JPN","Germany":"DEU","United Kingdom":"GBR",
+  "France":"FRA","India":"IND","Russia":"RUS","Canada":"CAN","Brazil":"BRA","Australia":"AUS",
+  "South Korea":"KOR","Italy":"ITA","Spain":"ESP","Netherlands":"NLD","Switzerland":"CHE",
+  "Sweden":"SWE","Norway":"NOR","Belgium":"BEL","Austria":"AUT","Poland":"POL","Portugal":"PRT",
+  "Ireland":"IRL","Denmark":"DNK","Finland":"FIN","Greece":"GRC","Turkey":"TUR","Ukraine":"UKR",
+  "Mexico":"MEX","Argentina":"ARG","Chile":"CHL","Colombia":"COL","Peru":"PER","Venezuela":"VEN",
+  "South Africa":"ZAF","Egypt":"EGY","Nigeria":"NGA","Kenya":"KEN","Saudi Arabia":"SAU",
+  "United Arab Emirates":"ARE","Iran":"IRN","Iraq":"IRQ","Israel":"ISR","Indonesia":"IDN",
+  "Thailand":"THA","Vietnam":"VNM","Singapore":"SGP","Malaysia":"MYS","Philippines":"PHL",
+  "Pakistan":"PAK","Kazakhstan":"KAZ","New Zealand":"NZL","Taiwan":"TWN","North Korea":"PRK"
+};
+/* 后备数据：World Bank 2022 近似值（FDI 净流入 / 外债存量，单位：十亿美元） */
+const FALLBACK_WB_ISO = {
+  USA:{fdi:328.8,debt:30000}, CHN:{fdi:189.1,debt:2500}, JPN:{fdi:2.0,debt:4500}, DEU:{fdi:17.0,debt:6000},
+  GBR:{fdi:51.0,debt:9000}, FRA:{fdi:46.0,debt:7500}, IND:{fdi:49.4,debt:620}, RUS:{fdi:-1.0,debt:380},
+  CAN:{fdi:49.0,debt:2000}, BRA:{fdi:86.1,debt:650}, AUS:{fdi:38.0,debt:2100}, KOR:{fdi:14.0,debt:680},
+  ITA:{fdi:22.0,debt:2900}, ESP:{fdi:30.0,debt:2600}, NLD:{fdi:47.0,debt:4500}, CHE:{fdi:30.0,debt:1900},
+  MEX:{fdi:35.4,debt:480}, ZAF:{fdi:9.0,debt:190}, IDN:{fdi:22.0,debt:400}, TUR:{fdi:13.0,debt:440},
+  SAU:{fdi:8.0,debt:250}, ARE:{fdi:23.0,debt:250}, SGP:{fdi:141.2,debt:1500}, THA:{fdi:7.0,debt:260},
+  MYS:{fdi:16.0,debt:300}
+};
+/* 数值格式化（输入单位：十亿美元） */
+function fmtB(b){ if(b==null) return "—";
+  if(Math.abs(b)>=1000) return (b/1000).toFixed(2)+" 万亿美元";
+  return b.toFixed(0)+" 亿美元";
+}
+
+/* ===== 初始化地图 ===== */
+const chart = echarts.init(document.getElementById('map'));
+let mapLoaded=false;
+function loadMap(){
+  const url='https://cdn.jsdelivr.net/npm/echarts@4.9.0/map/json/world.json';
+  fetch(url).then(r=>{ if(!r.ok) throw new Error('map'); return r.json(); })
+    .then(json=>{
+      echarts.registerMap('world',json);
+      mapLoaded=true; render();
+      chart.on('click', p=>{ if(p.name) selectCountry(p.name); });
+    })
+    .catch(()=>{ document.getElementById('map').innerHTML='<div class="errbox">世界地图数据加载失败（可能为网络 / CDN 限制）。<br>请检查网络后刷新页面重试。</div>'; });
+}
+function render(){
+  chart.setOption({
+    backgroundColor:'transparent',
+    tooltip:{
+      trigger:'item',
+      backgroundColor:'rgba(14,24,48,0.94)', borderColor:'#3a5a8a',
+      textStyle:{color:'#e8eef7',fontSize:13},
+      formatter:(p)=>{ const i=infoOf(p.name); return `<b>${i.cn}</b>${i.cn!==p.name?' <span style="color:#9fb0c8">('+p.name+')</span>':''}<br>所属大洲：${i.continent}<br>首都：${i.capital}`; }
+    },
+    series:[{
+      name:'world', type:'map', map:'world', roam:true,
+      selectedMode:'single',
+      scaleLimit:{min:1,max:8},
+      itemStyle:{ areaColor:'#1f2a44', borderColor:'#3a4a6a', borderWidth:0.5 },
+      emphasis:{ label:{show:true,color:'#06121f',fontWeight:'bold'},
+        itemStyle:{ areaColor:'#4fd1e3', borderColor:'#ffffff', borderWidth:1 } },
+      select:{ label:{show:true,color:'#06121f',fontWeight:'bold'},
+        itemStyle:{ areaColor:'#ffd666', borderColor:'#ffffff', borderWidth:1.2 } },
+      data:[]
+    }]
+  });
+}
+
+/* ===== 选中 / 详情面板 ===== */
+let currentName=null;
+function selectCountry(en){
+  currentName=en;
+  const i=infoOf(en);
+  const iso=WB_ISO[en];
+  const g20=['中国','美国','日本','德国','英国','法国','印度','俄罗斯','加拿大','巴西','意大利','韩国','澳大利亚','墨西哥','南非','沙特阿拉伯','土耳其','印度尼西亚','阿根廷'].includes(i.cn);
+  const body=document.getElementById('sideBody');
+  body.innerHTML=`
+    <div class="stat-row"><span>中文名称</span><b>${i.cn}</b></div>
+    <div class="stat-row"><span>英文名称</span><b style="font-size:13px;color:var(--muted)">${en}</b></div>
+    <div class="stat-row"><span>所属大洲</span><b>${i.continent}</b></div>
+    <div class="stat-row"><span>首都</span><b>${i.capital}</b></div>
+    <div class="stat-row"><span>是否 G20</span><b>${g20?'是':'否'}</b></div>
+    <div style="height:10px"></div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:4px">跨境资本指标 · World Bank 实时</div>
+    <div class="stat-row"><span>跨境资本净流入 (FDI)</span><b id="wbFdi">—</b></div>
+    <div class="stat-row"><span>外债存量总额</span><b id="wbDebt">—</b></div>
+    <div style="margin-top:8px"><span class="badge" id="wbBadge">World Bank 获取中…</span></div>
+    <div style="margin-top:10px;font-size:11px;color:var(--muted);line-height:1.6">数据源：World Bank Open Data（年度更新）<br>指标：FDI 净流入 (BX.KLT.DINV.CD.WD)、外债存量 (DT.DOD.DPPG.CD)<br>${iso?'ISO3: '+iso:'（该经济体 World Bank 暂无编码）'}</div>
+    <button class="btn" onclick="alert('演示：此处可跳转至该国家 / 地区的完整资金流动报告。')">查看完整报告 →</button>
+  `;
+  document.getElementById('sideTitle').textContent='国家 / 地区详情';
+  openSide();
+  if(iso) loadCountryData(iso);
+  else { document.getElementById('wbFdi').textContent="暂无"; document.getElementById('wbDebt').textContent="暂无"; document.getElementById('wbBadge').textContent="无公开数据"; }
+}
+/* 实时获取该国 World Bank 跨境资本指标（FDI 净流入 + 外债存量） */
+async function loadCountryData(iso){
+  const fdiEl=document.getElementById('wbFdi'), debtEl=document.getElementById('wbDebt'), badge=document.getElementById('wbBadge');
+  fdiEl.textContent="获取中…"; debtEl.textContent="获取中…";
+  const fb=FALLBACK_WB_ISO[iso];
+  const url=`https://api.worldbank.org/v2/country/${iso}/indicator/BX.KLT.DINV.CD.WD;DT.DOD.DPPG.CD?format=json&date=2015:2023&per_page=300`;
+  try{
+    const res=await fetch(url); if(!res.ok) throw 0;
+    const d=await res.json(); if(!d[1]) throw 0;
+    const byId={};
+    d[1].forEach(o=>{ if(o.value!=null){ const cur=byId[o.indicator.id]; if(!cur|| +o.date>+cur.date) byId[o.indicator.id]={date:o.date,value:o.value}; } });
+    const fdi=byId['BX.KLT.DINV.CD.WD']? byId['BX.KLT.DINV.CD.WD'].value/1e9 : null;
+    const debt=byId['DT.DOD.DPPG.CD']? byId['DT.DOD.DPPG.CD'].value/1e9 : null;
+    fdiEl.textContent= fdi!=null? fmtB(fdi): (fb?fmtB(fb.fdi):"暂无");
+    debtEl.textContent= debt!=null? fmtB(debt): (fb?fmtB(fb.debt):"暂无");
+    badge.textContent="World Bank 实时 ✓"; badge.style.background="rgba(63,210,154,.15)"; badge.style.color="var(--good)"; badge.style.borderColor="rgba(63,210,154,.3)";
+  }catch(e){
+    if(fb){ fdiEl.textContent=fmtB(fb.fdi); debtEl.textContent=fmtB(fb.debt); badge.textContent="后备·WB 2022 近似"; }
+    else { fdiEl.textContent="暂无公开数据"; debtEl.textContent="暂无公开数据"; badge.textContent="无公开数据"; }
+  }
+}
+function openSide(){ document.getElementById('side').classList.add('open'); document.getElementById('mask').classList.add('open'); }
+function closeSide(){ document.getElementById('side').classList.remove('open'); document.getElementById('mask').classList.remove('open'); }
+
+window.addEventListener('resize',()=>{ if(mapLoaded) chart.resize(); });
+loadMap();
+</script>
+</body>
+</html>
