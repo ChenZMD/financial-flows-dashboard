@@ -2,3 +2,5 @@
 node_modules/
 check*.js
 *.log
+*.zip
+share/
