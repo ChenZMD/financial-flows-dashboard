@@ -767,6 +767,8 @@ function renderMap(){
     series
   }, false, {replaceMerge:["series"]});   // 增量合并：geo 保留当前缩放/平移（不重建 canvas、无闪烁），series 整体替换
   renderColorLegend();
+  // ⑦ 联动：世界地图任何指标/筛选/时间变化后，同步刷新内嵌中国地图（按当前 cnMetric 重新着色）
+  if(typeof cnRenderMap==="function" && cnLoaded) cnRenderMap();
   if(selectedNode) mapChart.dispatchAction({type:"highlight",seriesIndex:1,name:NODES[selectedNode].cn});
 }
 function onWorldRoam(){                           // ② 捕获世界地图视图状态（原生 roam 事件）
@@ -779,7 +781,17 @@ function onWorldRoam(){                           // ② 捕获世界地图视�
 function onMapClick(p){
   if(p.seriesType!=="effectScatter")return;
   const code=Object.keys(NODES).find(c=>NODES[c].cn===p.name);
-  if(code) selectNode(code);
+  if(code){
+    selectNode(code);
+    if(code==="CHN") linkWorldToCn();   // ⑦ 联动：点击世界地图"中国"节点 → 内嵌中国地图聚焦并刷新
+  }
+}
+/* ⑦ 世界→中国地图联动：点击世界地图"中国"节点时，确保内嵌中国地图已渲染并跟随当前指标刷新、聚焦 */
+function linkWorldToCn(){
+  ensureCnChart();
+  if(cnLoaded){ cnRenderMap(); if(!cnSelected) cnShowOverview(); }
+  const el=document.getElementById("cnMap");
+  if(el && el.scrollIntoView) el.scrollIntoView({behavior:"smooth", block:"center"});
 }
 function selectNode(code){
   if(!NODES[code])return;
@@ -1127,15 +1139,20 @@ function cnRenderColorLegend(m,maxV){
   $("#cnColorLegend").innerHTML = `<span>${m.label}</span><span class="bar" style="background:linear-gradient(90deg,${c[0]},${c[1]},${c[2]},${c[3]})"></span><span>0 — ${maxV}</span>`;
 }
 function cnCurrentView(){                        // ③ 任何重绘优先恢复当前层级已保存的视图（缩放/平移），避免下钻/返回后视图归零
+  let zoom=1, center=null;
   if(cnLevel==="province"){
-    if(cnMAP_STATE.provZoom!=null) return {zoom:cnMAP_STATE.provZoom, center:cnMAP_STATE.provCenter};
+    if(cnMAP_STATE.provZoom!=null){ zoom=cnMAP_STATE.provZoom; center=cnMAP_STATE.provCenter; }
   } else {
-    if(cnMAP_STATE.zoom!=null) return {zoom:cnMAP_STATE.zoom, center:cnMAP_STATE.center};
+    if(cnMAP_STATE.zoom!=null){ zoom=cnMAP_STATE.zoom; center=cnMAP_STATE.center; }
   }
-  const _opt=cnChart.getOption()||{};              // 防御：首次渲染前 getOption 可能返回 null/undefined
-  const s=(_opt.series && _opt.series[0])||{};
-  if(s.zoom!=null) return {zoom:s.zoom, center:s.center};
-  return {zoom:1, center:undefined};
+  if(center==null){
+    const _opt=cnChart.getOption()||{};           // 防御：首次渲染前 getOption 可能返回 null/undefined
+    const s=(_opt.series && _opt.series[0])||{};
+    if(s.zoom!=null) zoom=s.zoom;
+    if(s.center!=null) center=s.center;
+  }
+  const o={zoom:zoom}; if(center!=null) o.center=center;  // 不写 center:undefined，避免重置地图中心点
+  return o;
 }
 function cnRenderMap(){
   if(!cnLoaded) return;
@@ -1161,17 +1178,17 @@ function cnRenderMap(){
       series:[Object.assign({name:"prov",type:"map",map:"cnchina",roam:true,scaleLimit:{min:1,max:8},selectedMode:false,
         itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.35)",borderWidth:.6},
         emphasis:{itemStyle:{areaColor:"#1d3a63"},label:{show:false}},label:{show:false},data}, {zoom:v.zoom, center:v.center})]
-    }, false, { replaceMerge:['series'] });
+    }, false, { replaceMerge:['series','visualMap'] });
   } else {
     $("#cnColorLegend").style.display="none";
     // 下钻到市/区：不同底图，重置为自适应视图（不保留全国视图）
     cnChart.setOption({
       tooltip:{trigger:"item", formatter:p=>`<b>${p.name}</b><br/>隶属：${cnDATA[cnCurProvince].short}`},
-      visualMap:undefined,
+      visualMap:{show:false,seriesIndex:0,min:0,max:1,inRange:{color:["#15233f","#15233f"]}},  // 下钻后隐藏全国级 visualMap 图例（避免 GDP 渐变条残留）
       series:[{name:"city",type:"map",map:"cnprov_"+cnCurAdcode,roam:true,scaleLimit:{min:1,max:10},selectedMode:false,
         itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.35)",borderWidth:.6},
         emphasis:{itemStyle:{areaColor:"#1d3a63"},label:{show:true,color:"#cfe"}},label:{show:false},data:[]}]
-    }, false, { replaceMerge:['series'] });
+    }, false, { replaceMerge:['series','visualMap'] });
   }
 }
 function cnSelect(name){
