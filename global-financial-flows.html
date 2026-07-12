@@ -734,8 +734,14 @@ function renderMap(){
   if(!mapChart) return;
   MAP_STATE.world.color=STATE.mapColor;       // ② 同步着色状态
   const cur=STATE.cur;
+  // ② 节点尺寸归一化到 [6,40]（按 sqrt(占比) 映射），并对 NaN/Infinity 做防护：
+  //    跨境资本净流入原始值量级可达百亿，旧式 sqrt(|v|)*2 无上限，会算出数万像素导致节点占满全屏并持续脉冲（"闪烁跳动"）。
+  const rawAbs=Object.keys(NODES).map(c=>{ const v=STATE.wb[c]; return (typeof v==="number"&&isFinite(v))?Math.abs(v):0; });
+  const maxAbs=rawAbs.length?Math.max(1, ...rawAbs):1;   // 下限 1 防除零
   const pts=Object.keys(NODES).map(c=>{
-    const v=STATE.wb[c]||0; const sz=Math.max(6,Math.sqrt(Math.max(0,Math.abs(v)))*2.0);
+    const v=(typeof STATE.wb[c]==="number"&&isFinite(STATE.wb[c]))?STATE.wb[c]:0;
+    const ratio=Math.sqrt(Math.abs(v)/maxAbs);            // 0..1
+    const sz=Math.max(6, Math.min(40, 6 + ratio*34));      // 硬钳制，永不超 40px，彻底杜绝占满全屏
     return {name:NODES[c].cn, value:[...NODES[c].coord, +v.toFixed(1)], symbolSize:sz,
       itemStyle:{color:v>0?"#39d0d8":"#ff7b7b"}};
   });
