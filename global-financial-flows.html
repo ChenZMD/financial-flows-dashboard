@@ -818,6 +818,68 @@ function attachWorldDrag(chart){
   }, {passive:true});
   el.style.cursor="grab";
 }
+/* 中国地图自管拖拽 v3 —— 标定式像素增量法（与 attachWorldDrag 同源）
+ * 中国地图用 map series（非 geo），坐标转换用 {seriesIndex:0}，
+ * 视图参数在 series[0].zoom / series[0].center。 */
+function attachCnDrag(chart){
+  const el=chart.getDom();
+  if(el.__cnDragBound) return; el.__cnDragBound=true;
+  let dragging=false, sPx=[0,0], sCenter=[0,0],
+      dpLng=0, dpLat=0;
+  const rectXY=()=>{ const r=el.getBoundingClientRect(); return [r.left,r.top]; };
+  const toGeo=(cx,cy)=>{ try{ return chart.convertFromPixel({seriesIndex:0},[cx,cy]); }catch(e){ return null; } };
+
+  const calibrate=(px,py)=>{
+    const g0=toGeo(px,py), gx=toGeo(px+1,py), gy=toGeo(px,py+1);
+    if(g0&&gx&&gy){
+      dpLng=Math.abs(gx[0]-g0[0]);
+      dpLat=Math.abs(gy[1]-g0[1]);
+    }
+  };
+  const apply=(px,py)=>{
+    if(dpLng===0||dpLat===0) return;
+    const dx=px-sPx[0], dy=py-sPx[1];
+    const nc=[sCenter[0]-dx*dpLng, sCenter[1]+dy*dpLat];
+    chart.setOption({series:[{center:nc}]}, false);
+    cnMAP_STATE.center=nc; persistCnMapState();
+  };
+
+  /* ---- 鼠标拖拽 ---- */
+  const onDocMove=(e)=>{ if(dragging){ const r=rectXY(); apply(e.clientX-r[0], e.clientY-r[1]); } };
+  const onDocUp=()=>{ dragging=false; document.removeEventListener("mousemove",onDocMove); document.removeEventListener("mouseup",onDocUp); el.style.cursor="grab"; };
+  el.addEventListener("mousedown",e=>{
+    if(e.button!==0) return;
+    const r=rectXY();
+    sPx=[e.clientX-r[0], e.clientY-r[1]];
+    const o=chart.getOption()||{}; const s=o.series&&o.series[0];
+    sCenter=s?(s.center||[0,0]):[0,0];
+    calibrate(sPx[0], sPx[1]);
+    dragging=true;
+    el.style.cursor="grabbing";
+    document.addEventListener("mousemove",onDocMove);
+    document.addEventListener("mouseup",onDocUp);
+  });
+  /* ---- 单指触摸拖拽 ---- */
+  el.addEventListener("touchstart",e=>{
+    if(e.touches.length!==1) return;
+    const t=e.touches[0], r=rectXY();
+    sPx=[t.clientX-r[0], t.clientY-r[1]];
+    const o=chart.getOption()||{}; const s=o.series&&o.series[0];
+    sCenter=s?(s.center||[0,0]):[0,0];
+    calibrate(sPx[0], sPx[1]);
+    dragging=true;
+  }, {passive:true});
+  el.addEventListener("touchmove",e=>{
+    if(!dragging || e.touches.length!==1) return;
+    e.preventDefault();
+    const t=e.touches[0], r=rectXY();
+    apply(t.clientX-r[0], t.clientY-r[1]);
+  }, {passive:false});
+  el.addEventListener("touchend",e=>{
+    if(e.touches.length===0) dragging=false;
+  }, {passive:true});
+  el.style.cursor="grab";
+}
 function ensureWorldChart(){                  // ③ 自动重建：实例丢失则读取缓存参数重建
   const el=document.getElementById("map");
   if(!el) return null;
@@ -1239,12 +1301,13 @@ function ensureCnChart(){                          // ③ 自动重建
   if(cnChart && !cnChart.isDisposed()) return cnChart;
   const wantMap = cnLevel==="province" ? ("cnprov_"+cnCurAdcode) : "cnchina";
   if(!echarts.getMap || !echarts.getMap(wantMap)) return null;  // 底图未注册则不盲目重建
+  if(cnChart && cnChart.isDisposed()){ el.__cnDragBound=false; el.__zoomBound=false; } // 实例重建需重绑手势到新实例
   console.warn("[MapKeeper] 中国地图实例丢失，自动重建…");
   cnChart=echarts.init(el);
   cnChart.on("click", p=>{ try{ if(p.name) cnSelect(p.name); }catch(e){ console.error("[cn] click err",e); } });
   cnChart.on("dblclick", p=>{ try{ if(cnLevel==="china" && p.name && cnAdcodeMap[p.name]) cnDrill(p.name); }catch(e){ console.error("[cn] dblclick err",e); } });
-  cnChart.on("georoam", p=>{ try{ onCnRoam(p); }catch(e){ console.error("[cn] georoam err",e); } }); // 拖拽平移捕获 center
   attachZoomOnce(cnChart, zoomCnAt);              // 滚轮 + 双指捏合（光标/手指为中心）
+  attachCnDrag(cnChart);                          // 自管拖拽平移（roam:false 后接管，v3 标定式）
   cnLoaded=true; cnPendingRestore=true;            // 重建后恢复视图
   return cnChart;
 }
@@ -1288,6 +1351,8 @@ function cnRenderMap(){
     const maxV=Math.max(...data.map(d=>d.value||0));
     cnRenderColorLegend(m, maxV);
     const v=cnCurrentView();                      // 保留用户已缩放/平移的视图
+    /* 增量更新（notMerge=false + replaceMerge series）：
+     * 不重建 canvas / 不重置 roam 控制器 → 无闪烁、保留缩放平移 */
     cnChart.setOption({
       tooltip:{trigger:"item", formatter:p=>{
         const d=cnDATA[p.name];
@@ -1296,20 +1361,20 @@ function cnRenderMap(){
         return `<b>${d.short}</b><br/>${m.label}：${v==null?"—":(m.fmt(v)+(m.unit?(" "+m.unit):""))}<br/><span style="color:#9fb2d6">单击查看详情 · 双击下钻</span>`;
       }},
       visualMap:{type:"continuous",min:0,max:maxV||1,left:16,bottom:54,calculable:true,text:[m.label,""],textStyle:{color:"#9fb2d6",fontSize:11},inRange:{color:m.color},seriesIndex:0},
-      series:[Object.assign({name:"prov",type:"map",map:"cnchina",roam:"move",scaleLimit:{min:1,max:8},selectedMode:false,
+      series:[Object.assign({name:"prov",type:"map",map:"cnchina",roam:false,scaleLimit:{min:1,max:8},selectedMode:false,
         itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.35)",borderWidth:.6},
         emphasis:{itemStyle:{areaColor:"#1d3a63"},label:{show:false}},label:{show:false},data}, {zoom:v.zoom, center:v.center})]
-    },true);
+    }, false, { replaceMerge:['series'] });
   } else {
     $("#cnColorLegend").style.display="none";
     // 下钻到市/区：不同底图，重置为自适应视图（不保留全国视图）
     cnChart.setOption({
       tooltip:{trigger:"item", formatter:p=>`<b>${p.name}</b><br/>隶属：${cnDATA[cnCurProvince].short}`},
       visualMap:undefined,
-      series:[{name:"city",type:"map",map:"cnprov_"+cnCurAdcode,roam:"move",scaleLimit:{min:1,max:10},selectedMode:false,
+      series:[{name:"city",type:"map",map:"cnprov_"+cnCurAdcode,roam:false,scaleLimit:{min:1,max:10},selectedMode:false,
         itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.35)",borderWidth:.6},
         emphasis:{itemStyle:{areaColor:"#1d3a63"},label:{show:true,color:"#cfe"}},label:{show:false},data:[]}]
-    },true);
+    }, false, { replaceMerge:['series'] });
   }
 }
 function cnSelect(name){
