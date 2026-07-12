@@ -749,28 +749,73 @@ function attachZoomOnce(chart, zoomFn){
 }
 
 let worldPendingRestore=false, worldHost=null;
-/* 自管拖拽平移（roam:false 后由我们接管，避免 roam 控制器与自管缩放耦合导致的跳变）
- * 几何核心：拖拽时保持“光标下的地理点”像素位置不动 → 地图精确跟随鼠标平滑平移 */
+/* 自管拖拽平移 v3 —— 标定式像素增量法（roam:false 后完全接管）
+ *
+ * v1 每帧 convertFromPixel 有理论上的异步隐患（setOption 后同帧读可能旧）。
+ * v2 纯数学公式但未校准投影参数 K → 度/像素比不准 → 方向/幅度偏差。
+ * v3 在 mousedown 时一次性调用 convertFromPixel 做双点标定，测出真实的
+ *   经纬度每像素增量（已含当前 zoom 投影），后续拖拽纯数学计算，
+ *   零异步依赖 + 精确匹配 ECharts 内部投影。 */
 function attachWorldDrag(chart){
   const el=chart.getDom();
-  if(el.__dragBound) return; el.__dragBound=true;            // 容器 DOM 复用，避免重复绑定（重建时由 ensureWorldChart 清标记重绑）
-  let g0=null, c0=null;                                       // 起点地理坐标、起点 center
+  if(el.__dragBound) return; el.__dragBound=true;
+  let dragging=false, sPx=[0,0], sCenter=[0,0],
+      dpLng=0, dpLat=0;                          // 标定：每像素对应的经/纬度变化量
   const rectXY=()=>{ const r=el.getBoundingClientRect(); return [r.left,r.top]; };
   const toGeo=(cx,cy)=>{ try{ return chart.convertFromPixel({geoIndex:0},[cx,cy]); }catch(e){ return null; } };
-  const move=(cx,cy)=>{
-    const g1=toGeo(cx,cy);
-    if(g0&&g1){ const nc=[c0[0]+(g0[0]-g1[0]), c0[1]+(g0[1]-g1[1])]; chart.setOption({geo:{center:nc}}, false); MAP_STATE.world.center=nc; persistMapState(); }
+
+  const calibrate=(px,py)=>{
+    /* 双点标定：在起始位置和 (+1px,+1px) 各取一次地理坐标，
+     * 差值即为该缩放下每像素代表的经纬度变化 */
+    const g0=toGeo(px,py), gx=toGeo(px+1,py), gy=toGeo(px,py+1);
+    if(g0&&gx&&gy){
+      dpLng=Math.abs(gx[0]-g0[0]);
+      dpLat=Math.abs(gy[1]-g0[1]);
+    }
   };
-  const onDocMove=(e)=>{ if(g0){ const r=rectXY(); move(e.clientX-r[0], e.clientY-r[1]); } };
-  const onDocUp=()=>{ document.removeEventListener("mousemove",onDocMove); document.removeEventListener("mouseup",onDocUp); el.style.cursor="grab"; };
+  const apply=(px,py)=>{
+    if(dpLng===0||dpLat===0) return;
+    const dx=px-sPx[0], dy=py-sPx[1];
+    // 右拖→地图左移→lng减小；下拖→地图上移→lat增大
+    const nc=[sCenter[0]-dx*dpLng, sCenter[1]+dy*dpLat];
+    chart.setOption({geo:{center:nc}}, false);
+    MAP_STATE.world.center=nc; persistMapState();
+  };
+
+  /* ---- 鼠标拖拽 ---- */
+  const onDocMove=(e)=>{ if(dragging){ const r=rectXY(); apply(e.clientX-r[0], e.clientY-r[1]); } };
+  const onDocUp=()=>{ dragging=false; document.removeEventListener("mousemove",onDocMove); document.removeEventListener("mouseup",onDocUp); el.style.cursor="grab"; };
   el.addEventListener("mousedown",e=>{
-    const r=rectXY(); g0=toGeo(e.clientX-r[0],e.clientY-r[1]);
-    const o=chart.getOption()||{}; const gg=o.geo&&o.geo[0]; c0=gg?(gg.center||[0,0]):[0,0];
-    el.style.cursor="grabbing"; document.addEventListener("mousemove",onDocMove); document.addEventListener("mouseup",onDocUp);
+    if(e.button!==0) return;
+    const r=rectXY();
+    sPx=[e.clientX-r[0], e.clientY-r[1]];
+    const o=chart.getOption()||{}; const g=o.geo&&o.geo[0];
+    sCenter=g?(g.center||[0,0]):[0,0];
+    calibrate(sPx[0], sPx[1]);                // 一次性标定（sync, 无 pending setOption）
+    dragging=true;
+    el.style.cursor="grabbing";
+    document.addEventListener("mousemove",onDocMove);
+    document.addEventListener("mouseup",onDocUp);
   });
-  el.addEventListener("touchstart",e=>{ if(e.touches.length===1){ const t=e.touches[0]; const r=rectXY(); g0=toGeo(t.clientX-r[0],t.clientY-r[1]); const o=chart.getOption()||{}; const gg=o.geo&&o.geo[0]; c0=gg?(gg.center||[0,0]):[0,0]; } },{passive:true});
-  el.addEventListener("touchmove",e=>{ if(e.touches.length===1&&g0){ const t=e.touches[0]; const r=rectXY(); move(t.clientX-r[0],t.clientY-r[1]); } },{passive:true});
-  el.addEventListener("touchend",e=>{ if(e.touches.length===0) g0=null; },{passive:true});
+  /* ---- 单指触摸拖拽 ---- */
+  el.addEventListener("touchstart",e=>{
+    if(e.touches.length!==1) return;
+    const t=e.touches[0], r=rectXY();
+    sPx=[t.clientX-r[0], t.clientY-r[1]];
+    const o=chart.getOption()||{}; const g=o.geo&&o.geo[0];
+    sCenter=g?(g.center||[0,0]):[0,0];
+    calibrate(sPx[0], sPx[1]);
+    dragging=true;
+  }, {passive:true});
+  el.addEventListener("touchmove",e=>{
+    if(!dragging || e.touches.length!==1) return;
+    e.preventDefault();
+    const t=e.touches[0], r=rectXY();
+    apply(t.clientX-r[0], t.clientY-r[1]);
+  }, {passive:false});
+  el.addEventListener("touchend",e=>{
+    if(e.touches.length===0) dragging=false;
+  }, {passive:true});
   el.style.cursor="grab";
 }
 function ensureWorldChart(){                  // ③ 自动重建：实例丢失则读取缓存参数重建
