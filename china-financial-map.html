@@ -235,15 +235,19 @@ let selectedName=null;
 /* ====================== 地图健壮性（防丢失 · MapKeeper）======================
  * 与全球地图同源加固：① 容器隔离(#map) ② 状态持久化 ③ 自动重建 ④ 局部刷新隔离 ⑤ 卸载销毁。
  * 中国地图用 map series，视图参数在 series[0].zoom / series[0].center。 */
-const MAP_STATE = { zoom:null, center:null, metric:null, level:"china", province:null, selected:null };
+const MAP_STATE = { zoom:null, center:null, metric:null, level:"china", province:null, selected:null, provZoom:null, provCenter:null };
 try{ const s=JSON.parse(localStorage.getItem("china_map_state")||"{}"); if(s) Object.assign(MAP_STATE, s); }catch(e){}
 function persistMapState(){ try{ localStorage.setItem("china_map_state", JSON.stringify(MAP_STATE)); }catch(e){} }
 
 let pendingRestore=false, mapHost=null;
-function onRoam(){                                  // ② 捕获视图状态
+function onRoam(){                                  // ② 捕获视图状态（按层级分别存储，避免省↔全国视图互相污染）
   if(!chart) return;
   const s=chart.getOption().series && chart.getOption().series[0];
-  if(s){ MAP_STATE.zoom=s.zoom; MAP_STATE.center=s.center; persistMapState(); }
+  if(s){
+    if(MAP_STATE.level==="province"){ MAP_STATE.provZoom=s.zoom; MAP_STATE.provCenter=s.center; }
+    else { MAP_STATE.zoom=s.zoom; MAP_STATE.center=s.center; }
+    persistMapState();
+  }
 }
 function ensureChart(){                             // ③ 自动重建
   const el=document.getElementById("map");
@@ -272,8 +276,10 @@ function watchContainer(){                          // ①③ 容器隔离 + 自
   });
   mo.observe(mapHost,{childList:true});
 }
-function applyView(series){                         // ③ 重建后注入缓存的缩放/平移
-  if(pendingRestore && MAP_STATE.zoom){ series.zoom=MAP_STATE.zoom; series.center=MAP_STATE.center; pendingRestore=false; }
+function applyView(series){                         // 任何重绘都恢复当前层级视图（缩放/平移），避免切换指标/下钻/返回后视图归零
+  if(MAP_STATE.level==="province"){
+    if(MAP_STATE.provZoom!=null){ series.zoom=MAP_STATE.provZoom; series.center=MAP_STATE.provCenter; }
+  } else if(MAP_STATE.zoom!=null){ series.zoom=MAP_STATE.zoom; series.center=MAP_STATE.center; }
   return series;
 }
 

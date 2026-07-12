@@ -659,238 +659,22 @@ const MAP_STATE = {
 try{ const s=JSON.parse(localStorage.getItem("gff_map_state")||"{}"); if(s.world) Object.assign(MAP_STATE.world, s.world); }catch(e){}
 function persistMapState(){ try{ localStorage.setItem("gff_map_state", JSON.stringify(MAP_STATE)); }catch(e){} }
 
-/* ====================== 平滑缩放控制器（光标/双指为中心 · 滚轮+触摸）======================
- * 设计：
- *  - roam 拆为「拖拽平移(roam:'move') + 自管缩放」，避免 ECharts 默认以图表中心缩放导致的定位偏移。
- *  - 滚轮 / 双指捏合时，先取光标（或双指中点）下的地理坐标，缩放后调整 center 使该坐标仍落在原像素点
- *    → 实现「以鼠标位置为中心」的无偏移平滑缩放。
- *  - zoom 始终钳制在 scaleLimit[min,max] 区间内，到边界即停（平滑过渡、不越界）。
- *  - 任何重绘（renderMap/cnRenderMap）均读取「实时实例」当前 zoom/center 回填，杜绝视图被打回原点（跳动/闪烁）。
- */
-function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
-function _tdist(a,b){ return Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY); }
-function _tmid(a,b){ return {clientX:(a.clientX+b.clientX)/2, clientY:(a.clientY+b.clientY)/2}; }
 
-// 世界图：view 在 geo 组件上
-function zoomWorldAt(factor, px, py){
-  if(!mapChart || mapChart.isDisposed()) return;
-  const opt=mapChart.getOption()||{};                // 防御：首次渲染前 getOption 可能返回 null/undefined
-  const g=opt.geo && opt.geo[0]; if(!g) return;
-  const oldZoom=g.zoom||1;
-  const newZoom=clamp(oldZoom*factor, 1, 8);
-  if(newZoom===oldZoom) return;                 // 已到最小/最大边界，原地停住（无跳变）
-  let pt=null;
-  try{ pt=mapChart.convertFromPixel({geoIndex:0}, [px, py]); }catch(e){ pt=null; }
-  const oldCenter=g.center||[0,0];
-  let newCenter=oldCenter;
-  if(pt && pt.length===2){
-    const f=newZoom/oldZoom;                     // 保持光标处地理坐标像素位置不变
-    newCenter=[ pt[0]+(oldCenter[0]-pt[0])/f, pt[1]+(oldCenter[1]-pt[1])/f ];
-  }
-  mapChart.setOption({geo:{zoom:newZoom, center:newCenter}}, false);   // 增量合并，不重建 canvas（无闪烁）
-  MAP_STATE.world.zoom=newZoom; MAP_STATE.world.center=newCenter; persistMapState();
-}
-// 中国图：view 在 map series[0] 上
-function zoomCnAt(factor, px, py){
-  if(!cnChart || cnChart.isDisposed()) return;
-  const opt=cnChart.getOption()||{};                 // 防御：首次渲染前 getOption 可能返回 null/undefined
-  const s=opt.series && opt.series[0]; if(!s) return;
-  const oldZoom=s.zoom||1;
-  const maxZ = cnLevel==="province" ? 10 : 8;
-  const newZoom=clamp(oldZoom*factor, 1, maxZ);
-  if(newZoom===oldZoom) return;
-  let pt=null;
-  try{ pt=cnChart.convertFromPixel({seriesIndex:0}, [px, py]); }catch(e){ pt=null; }
-  const oldCenter=s.center||[0,0];
-  let newCenter=oldCenter;
-  if(pt && pt.length===2){
-    const f=newZoom/oldZoom;
-    newCenter=[ pt[0]+(oldCenter[0]-pt[0])/f, pt[1]+(oldCenter[1]-pt[1])/f ];
-  }
-  cnChart.setOption({series:[{zoom:newZoom, center:newCenter}]}, false);
-  cnMAP_STATE.zoom=newZoom; cnMAP_STATE.center=newCenter; persistCnMapState();
-}
+/* ====================== 缩放 / 平移：原生 roam ======================
+/* 世界地图 geo.roam:true、中国地图 map series roam:true 提供平滑的滚轮缩放 +
+   拖拽平移；georoam 事件把视图（zoom/center）写入 MAP_STATE / cnMAP_STATE 并持久化。
+   不再自管 convertFromPixel 标定拖拽（避免重度重渲染卡顿与投影偏差）。 */
 
-// 双指捏合：以两指中点为中心缩放（与滚轮共用 zoom*At）
-function attachPinch(chart, zoomFn){
-  const el=chart.getDom();
-  const pts=new Map(); let prevDist=0;
-  const down=e=>{ for(const t of e.changedTouches) pts.set(t.identifier,t); };
-  const up=e=>{ for(const t of e.changedTouches) pts.delete(t.identifier); if(pts.size<2) prevDist=0; };
-  el.addEventListener('touchstart', e=>{ down(e); if(pts.size===2) prevDist=_tdist(...pts.values()); }, {passive:true});
-  el.addEventListener('touchmove', e=>{
-    if(pts.size<2) return;                       // 单指交给 roam:'move' 平移
-    e.preventDefault();                          // 阻止页面缩放/滚动
-    for(const t of e.changedTouches) if(pts.has(t.identifier)) pts.set(t.identifier,t);
-    const arr=[...pts.values()];
-    const d=_tdist(arr[0],arr[1]);
-    if(prevDist>0){
-      const r=el.getBoundingClientRect();
-      const m=_tmid(arr[0],arr[1]);
-      try{ zoomFn(d/prevDist, m.clientX-r.left, m.clientY-r.top); }catch(err){ console.error("[zoom] pinch err",err); }
-    }
-    prevDist=d;
-  }, {passive:false});
-  el.addEventListener('touchend', up, {passive:true});
-  el.addEventListener('touchcancel', up, {passive:true});
-}
-// 滚轮：以鼠标位置为中心缩放
-function attachZoomOnce(chart, zoomFn){
-  const el=chart.getDom();
-  if(el.__zoomBound) return;                     // 重建时容器 DOM 复用，避免重复绑定
-  el.__zoomBound=true;
-  el.addEventListener('wheel', e=>{
-    e.preventDefault();                          // 阻止页面滚动
-    const r=el.getBoundingClientRect();
-    const px=e.clientX-r.left, py=e.clientY-r.top;
-    try{ zoomFn(e.deltaY<0 ? 1.12 : 1/1.12, px, py); }catch(err){ console.error("[zoom] wheel err",err); } // 每格 12% 增量 → 平滑
-  }, {passive:false});
-  attachPinch(chart, zoomFn);
-}
-
-let worldPendingRestore=false, worldHost=null;
-/* 自管拖拽平移 v3 —— 标定式像素增量法（roam:false 后完全接管）
- *
- * v1 每帧 convertFromPixel 有理论上的异步隐患（setOption 后同帧读可能旧）。
- * v2 纯数学公式但未校准投影参数 K → 度/像素比不准 → 方向/幅度偏差。
- * v3 在 mousedown 时一次性调用 convertFromPixel 做双点标定，测出真实的
- *   经纬度每像素增量（已含当前 zoom 投影），后续拖拽纯数学计算，
- *   零异步依赖 + 精确匹配 ECharts 内部投影。 */
-function attachWorldDrag(chart){
-  const el=chart.getDom();
-  if(el.__dragBound) return; el.__dragBound=true;
-  let dragging=false, sPx=[0,0], sCenter=[0,0],
-      dpLng=0, dpLat=0;                          // 标定：每像素对应的经/纬度变化量
-  const rectXY=()=>{ const r=el.getBoundingClientRect(); return [r.left,r.top]; };
-  const toGeo=(cx,cy)=>{ try{ return chart.convertFromPixel({geoIndex:0},[cx,cy]); }catch(e){ return null; } };
-
-  const calibrate=(px,py)=>{
-    /* 双点标定：在起始位置和 (+1px,+1px) 各取一次地理坐标，
-     * 差值即为该缩放下每像素代表的经纬度变化 */
-    const g0=toGeo(px,py), gx=toGeo(px+1,py), gy=toGeo(px,py+1);
-    if(g0&&gx&&gy){
-      dpLng=Math.abs(gx[0]-g0[0]);
-      dpLat=Math.abs(gy[1]-g0[1]);
-    }
-  };
-  const apply=(px,py)=>{
-    if(dpLng===0||dpLat===0) return;
-    const dx=px-sPx[0], dy=py-sPx[1];
-    // 右拖→地图左移→lng减小；下拖→地图上移→lat增大
-    const nc=[sCenter[0]-dx*dpLng, sCenter[1]+dy*dpLat];
-    chart.setOption({geo:{center:nc}}, false);
-    MAP_STATE.world.center=nc; persistMapState();
-  };
-
-  /* ---- 鼠标拖拽 ---- */
-  const onDocMove=(e)=>{ if(dragging){ const r=rectXY(); apply(e.clientX-r[0], e.clientY-r[1]); } };
-  const onDocUp=()=>{ dragging=false; document.removeEventListener("mousemove",onDocMove); document.removeEventListener("mouseup",onDocUp); el.style.cursor="grab"; };
-  el.addEventListener("mousedown",e=>{
-    if(e.button!==0) return;
-    const r=rectXY();
-    sPx=[e.clientX-r[0], e.clientY-r[1]];
-    const o=chart.getOption()||{}; const g=o.geo&&o.geo[0];
-    sCenter=g?(g.center||[0,0]):[0,0];
-    calibrate(sPx[0], sPx[1]);                // 一次性标定（sync, 无 pending setOption）
-    dragging=true;
-    el.style.cursor="grabbing";
-    document.addEventListener("mousemove",onDocMove);
-    document.addEventListener("mouseup",onDocUp);
-  });
-  /* ---- 单指触摸拖拽 ---- */
-  el.addEventListener("touchstart",e=>{
-    if(e.touches.length!==1) return;
-    const t=e.touches[0], r=rectXY();
-    sPx=[t.clientX-r[0], t.clientY-r[1]];
-    const o=chart.getOption()||{}; const g=o.geo&&o.geo[0];
-    sCenter=g?(g.center||[0,0]):[0,0];
-    calibrate(sPx[0], sPx[1]);
-    dragging=true;
-  }, {passive:true});
-  el.addEventListener("touchmove",e=>{
-    if(!dragging || e.touches.length!==1) return;
-    e.preventDefault();
-    const t=e.touches[0], r=rectXY();
-    apply(t.clientX-r[0], t.clientY-r[1]);
-  }, {passive:false});
-  el.addEventListener("touchend",e=>{
-    if(e.touches.length===0) dragging=false;
-  }, {passive:true});
-  el.style.cursor="grab";
-}
-/* 中国地图自管拖拽 v3 —— 标定式像素增量法（与 attachWorldDrag 同源）
- * 中国地图用 map series（非 geo），坐标转换用 {seriesIndex:0}，
- * 视图参数在 series[0].zoom / series[0].center。 */
-function attachCnDrag(chart){
-  const el=chart.getDom();
-  if(el.__cnDragBound) return; el.__cnDragBound=true;
-  let dragging=false, sPx=[0,0], sCenter=[0,0],
-      dpLng=0, dpLat=0;
-  const rectXY=()=>{ const r=el.getBoundingClientRect(); return [r.left,r.top]; };
-  const toGeo=(cx,cy)=>{ try{ return chart.convertFromPixel({seriesIndex:0},[cx,cy]); }catch(e){ return null; } };
-
-  const calibrate=(px,py)=>{
-    const g0=toGeo(px,py), gx=toGeo(px+1,py), gy=toGeo(px,py+1);
-    if(g0&&gx&&gy){
-      dpLng=Math.abs(gx[0]-g0[0]);
-      dpLat=Math.abs(gy[1]-g0[1]);
-    }
-  };
-  const apply=(px,py)=>{
-    if(dpLng===0||dpLat===0) return;
-    const dx=px-sPx[0], dy=py-sPx[1];
-    const nc=[sCenter[0]-dx*dpLng, sCenter[1]+dy*dpLat];
-    chart.setOption({series:[{center:nc}]}, false);
-    cnMAP_STATE.center=nc; persistCnMapState();
-  };
-
-  /* ---- 鼠标拖拽 ---- */
-  const onDocMove=(e)=>{ if(dragging){ const r=rectXY(); apply(e.clientX-r[0], e.clientY-r[1]); } };
-  const onDocUp=()=>{ dragging=false; document.removeEventListener("mousemove",onDocMove); document.removeEventListener("mouseup",onDocUp); el.style.cursor="grab"; };
-  el.addEventListener("mousedown",e=>{
-    if(e.button!==0) return;
-    const r=rectXY();
-    sPx=[e.clientX-r[0], e.clientY-r[1]];
-    const o=chart.getOption()||{}; const s=o.series&&o.series[0];
-    sCenter=s?(s.center||[0,0]):[0,0];
-    calibrate(sPx[0], sPx[1]);
-    dragging=true;
-    el.style.cursor="grabbing";
-    document.addEventListener("mousemove",onDocMove);
-    document.addEventListener("mouseup",onDocUp);
-  });
-  /* ---- 单指触摸拖拽 ---- */
-  el.addEventListener("touchstart",e=>{
-    if(e.touches.length!==1) return;
-    const t=e.touches[0], r=rectXY();
-    sPx=[t.clientX-r[0], t.clientY-r[1]];
-    const o=chart.getOption()||{}; const s=o.series&&o.series[0];
-    sCenter=s?(s.center||[0,0]):[0,0];
-    calibrate(sPx[0], sPx[1]);
-    dragging=true;
-  }, {passive:true});
-  el.addEventListener("touchmove",e=>{
-    if(!dragging || e.touches.length!==1) return;
-    e.preventDefault();
-    const t=e.touches[0], r=rectXY();
-    apply(t.clientX-r[0], t.clientY-r[1]);
-  }, {passive:false});
-  el.addEventListener("touchend",e=>{
-    if(e.touches.length===0) dragging=false;
-  }, {passive:true});
-  el.style.cursor="grab";
-}
 function ensureWorldChart(){                  // ③ 自动重建：实例丢失则读取缓存参数重建
   const el=document.getElementById("map");
   if(!el) return null;
   if(mapChart && !mapChart.isDisposed()) return mapChart;
   if(!echarts.getMap || !echarts.getMap("world")){ return null; } // 底图未注册则不盲目重建
-  if(mapChart && mapChart.isDisposed()){ el.__dragBound=false; el.__zoomBound=false; } // 实例重建需重绑手势到新实例
-  console.warn("[MapKeeper] 世界地图实例丢失，自动重建…");
+  const firstInit = !mapChart;                 // 首次初始化并非“实例丢失”，避免误告警
+  if(mapChart && mapChart.isDisposed()) console.warn("[MapKeeper] 世界地图实例已 dispose，自动重建…");
   mapChart=echarts.init(el);
   mapChart.on("click",p=>{ try{ onMapClick(p); }catch(e){ console.error("[world] click err",e); } });
-  attachZoomOnce(mapChart, zoomWorldAt);       // 滚轮 + 双指捏合（光标/手指为中心、平滑）
-  attachWorldDrag(mapChart);                   // 自管拖拽平移（roam:false 后接管）
+  mapChart.on("georoam", onWorldRoam);          // ② 捕获缩放/平移（原生 roam，平滑无跳变）
   mapReady=true; worldPendingRestore=true;    // 重建后需恢复缩放/平移
   return mapChart;
 }
@@ -964,7 +748,7 @@ function renderMap(){
     {name:"nodes",type:"effectScatter",coordinateSystem:"geo",zlevel:3,
       rippleEffect:{brushType:"stroke",scale:3},data:pts}
   ];
-  const geoOpt={map:"world",roam:false,scaleLimit:{min:1,max:8},   // roam:false → 缩放与拖拽完全自管（光标为中心缩放 + 平滑拖拽，彻底杜绝 roam 控制器与自管缩放的耦合跳变）
+  const geoOpt={map:"world",roam:true,scaleLimit:{min:1,max:8},   // roam:false → 缩放与拖拽完全自管（光标为中心缩放 + 平滑拖拽，彻底杜绝 roam 控制器与自管缩放的耦合跳变）
       itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.25)"},
       emphasis:{itemStyle:{areaColor:"#1d3357"},label:{show:false}},
       label:{show:false},
@@ -985,6 +769,13 @@ function renderMap(){
   renderColorLegend();
   if(selectedNode) mapChart.dispatchAction({type:"highlight",seriesIndex:1,name:NODES[selectedNode].cn});
 }
+function onWorldRoam(){                           // ② 捕获世界地图视图状态（原生 roam 事件）
+  if(!mapChart) return;
+  const _opt=mapChart.getOption()||{};
+  const g=_opt.geo && _opt.geo[0];
+  if(g){ MAP_STATE.world.zoom=g.zoom; MAP_STATE.world.center=g.center; persistMapState(); }
+}
+
 function onMapClick(p){
   if(p.seriesType!=="effectScatter")return;
   const code=Object.keys(NODES).find(c=>NODES[c].cn===p.name);
@@ -1284,16 +1075,20 @@ let cnAdcodeMap={}, cnProvFeatures=[], cnMetric="gdp", cnSelected=null;
 /* ====================== 中国地图健壮性（防丢失 · MapKeeper）======================
  * 与全球地图同源加固：① 容器隔离(#cnMap) ② 状态持久化 ③ 自动重建 ④ 局部刷新隔离 ⑤ 卸载销毁。
  * 中国地图用 map series，视图参数在 series[0].zoom / series[0].center。 */
-const cnMAP_STATE = { zoom:null, center:null, metric:null, level:"china", province:null, selected:null };
+const cnMAP_STATE = { zoom:null, center:null, metric:null, level:"china", province:null, selected:null, provZoom:null, provCenter:null };
 try{ const s=JSON.parse(localStorage.getItem("gff_cn_map_state")||"{}"); if(s) Object.assign(cnMAP_STATE, s); }catch(e){}
 function persistCnMapState(){ try{ localStorage.setItem("gff_cn_map_state", JSON.stringify(cnMAP_STATE)); }catch(e){} }
 
 let cnPendingRestore=false, cnHost=null;
-function onCnRoam(){                               // ② 捕获视图状态
+function onCnRoam(){                               // ② 捕获视图状态（按层级分别存储，避免省↔全国视图互相污染）
   if(!cnChart) return;
   const _opt=cnChart.getOption()||{};             // 防御：拖拽过程中实例可能瞬时无 series
   const s=_opt.series && _opt.series[0];
-  if(s){ cnMAP_STATE.zoom=s.zoom; cnMAP_STATE.center=s.center; persistCnMapState(); }
+  if(s){
+    if(cnLevel==="province"){ cnMAP_STATE.provZoom=s.zoom; cnMAP_STATE.provCenter=s.center; }
+    else { cnMAP_STATE.zoom=s.zoom; cnMAP_STATE.center=s.center; }
+    persistCnMapState();
+  }
 }
 function ensureCnChart(){                          // ③ 自动重建
   const el=document.getElementById("cnMap");
@@ -1301,13 +1096,11 @@ function ensureCnChart(){                          // ③ 自动重建
   if(cnChart && !cnChart.isDisposed()) return cnChart;
   const wantMap = cnLevel==="province" ? ("cnprov_"+cnCurAdcode) : "cnchina";
   if(!echarts.getMap || !echarts.getMap(wantMap)) return null;  // 底图未注册则不盲目重建
-  if(cnChart && cnChart.isDisposed()){ el.__cnDragBound=false; el.__zoomBound=false; } // 实例重建需重绑手势到新实例
-  console.warn("[MapKeeper] 中国地图实例丢失，自动重建…");
+  if(cnChart && cnChart.isDisposed()) console.warn("[MapKeeper] 中国地图实例已 dispose，自动重建…");
   cnChart=echarts.init(el);
   cnChart.on("click", p=>{ try{ if(p.name) cnSelect(p.name); }catch(e){ console.error("[cn] click err",e); } });
   cnChart.on("dblclick", p=>{ try{ if(cnLevel==="china" && p.name && cnAdcodeMap[p.name]) cnDrill(p.name); }catch(e){ console.error("[cn] dblclick err",e); } });
-  attachZoomOnce(cnChart, zoomCnAt);              // 滚轮 + 双指捏合（光标/手指为中心）
-  attachCnDrag(cnChart);                          // 自管拖拽平移（roam:false 后接管，v3 标定式）
+  cnChart.on("georoam", onCnRoam);                // ② 捕获缩放/平移（原生 roam，平滑无跳变）
   cnLoaded=true; cnPendingRestore=true;            // 重建后恢复视图
   return cnChart;
 }
@@ -1333,10 +1126,14 @@ function cnRenderColorLegend(m,maxV){
   $("#cnColorLegend").style.display="flex";
   $("#cnColorLegend").innerHTML = `<span>${m.label}</span><span class="bar" style="background:linear-gradient(90deg,${c[0]},${c[1]},${c[2]},${c[3]})"></span><span>0 — ${maxV}</span>`;
 }
-function cnCurrentView(){                        // ③ 任何重绘保留当前缩放/平移
+function cnCurrentView(){                        // ③ 任何重绘优先恢复当前层级已保存的视图（缩放/平移），避免下钻/返回后视图归零
+  if(cnLevel==="province"){
+    if(cnMAP_STATE.provZoom!=null) return {zoom:cnMAP_STATE.provZoom, center:cnMAP_STATE.provCenter};
+  } else {
+    if(cnMAP_STATE.zoom!=null) return {zoom:cnMAP_STATE.zoom, center:cnMAP_STATE.center};
+  }
   const _opt=cnChart.getOption()||{};              // 防御：首次渲染前 getOption 可能返回 null/undefined
   const s=(_opt.series && _opt.series[0])||{};
-  if(cnPendingRestore && cnMAP_STATE.zoom){ cnPendingRestore=false; return {zoom:cnMAP_STATE.zoom, center:cnMAP_STATE.center}; }
   if(s.zoom!=null) return {zoom:s.zoom, center:s.center};
   return {zoom:1, center:undefined};
 }
@@ -1361,7 +1158,7 @@ function cnRenderMap(){
         return `<b>${d.short}</b><br/>${m.label}：${v==null?"—":(m.fmt(v)+(m.unit?(" "+m.unit):""))}<br/><span style="color:#9fb2d6">单击查看详情 · 双击下钻</span>`;
       }},
       visualMap:{type:"continuous",min:0,max:maxV||1,left:16,bottom:54,calculable:true,text:[m.label,""],textStyle:{color:"#9fb2d6",fontSize:11},inRange:{color:m.color},seriesIndex:0},
-      series:[Object.assign({name:"prov",type:"map",map:"cnchina",roam:false,scaleLimit:{min:1,max:8},selectedMode:false,
+      series:[Object.assign({name:"prov",type:"map",map:"cnchina",roam:true,scaleLimit:{min:1,max:8},selectedMode:false,
         itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.35)",borderWidth:.6},
         emphasis:{itemStyle:{areaColor:"#1d3a63"},label:{show:false}},label:{show:false},data}, {zoom:v.zoom, center:v.center})]
     }, false, { replaceMerge:['series'] });
@@ -1371,7 +1168,7 @@ function cnRenderMap(){
     cnChart.setOption({
       tooltip:{trigger:"item", formatter:p=>`<b>${p.name}</b><br/>隶属：${cnDATA[cnCurProvince].short}`},
       visualMap:undefined,
-      series:[{name:"city",type:"map",map:"cnprov_"+cnCurAdcode,roam:false,scaleLimit:{min:1,max:10},selectedMode:false,
+      series:[{name:"city",type:"map",map:"cnprov_"+cnCurAdcode,roam:true,scaleLimit:{min:1,max:10},selectedMode:false,
         itemStyle:{areaColor:"#15233f",borderColor:"rgba(120,160,220,.35)",borderWidth:.6},
         emphasis:{itemStyle:{areaColor:"#1d3a63"},label:{show:true,color:"#cfe"}},label:{show:false},data:[]}]
     }, false, { replaceMerge:['series'] });
